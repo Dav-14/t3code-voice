@@ -65,6 +65,38 @@ final class WebRTCCall: VoiceCall {
         try audio.overrideOutputAudioPort(on ? .speaker : .none)
     }
 
+    private var handsFreeInputs: [AVAudioSessionPortDescription] {
+        (AVAudioSession.sharedInstance().availableInputs ?? []).filter { $0.portType == .bluetoothHFP }
+    }
+
+    var handsFreeDevices: [HandsFreeDevice] {
+        handsFreeInputs.map { HandsFreeDevice(id: $0.uid, name: $0.portName) }
+    }
+
+    var activeHandsFree: HandsFreeDevice? {
+        let route = AVAudioSession.sharedInstance().currentRoute
+        guard let input = route.inputs.first(where: { $0.portType == .bluetoothHFP }),
+              route.outputs.contains(where: { $0.portType == .bluetoothHFP }) else { return nil }
+        return HandsFreeDevice(id: input.uid, name: input.portName)
+    }
+
+    func preferHandsFree(_ device: HandsFreeDevice?) throws {
+        let audio = RTCAudioSession.sharedInstance()
+        audio.lockForConfiguration()
+        defer { audio.unlockForConfiguration() }
+        let input = handsFreeInputs.first { $0.uid == device?.id }
+        guard device == nil || input != nil else { throw VoiceCallError.failed }
+        let restoreSpeaker = outputIsSpeaker
+        try audio.overrideOutputAudioPort(.none)
+        do {
+            // Choosing an HFP input also routes output to that accessory.
+            try AVAudioSession.sharedInstance().setPreferredInput(input)
+        } catch {
+            if restoreSpeaker { try? audio.overrideOutputAudioPort(.speaker) }
+            throw error
+        }
+    }
+
     var outputIsSpeaker: Bool {
         AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker }
     }
@@ -134,6 +166,7 @@ final class WebRTCCall: VoiceCall {
         let audio = RTCAudioSession.sharedInstance()
         audio.isAudioEnabled = false
         audio.lockForConfiguration()
+        try? AVAudioSession.sharedInstance().setPreferredInput(nil)
         try? audio.setActive(false)
         audio.unlockForConfiguration()
     }

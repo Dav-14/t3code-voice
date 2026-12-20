@@ -487,6 +487,68 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(feedback.speakerShown, [true])
     }
 
+    func testHandsFreeSwitchKeepsTheSameMutedConversationAndWaitsForTheRoute() async {
+        await startLiveSession()
+        controller.toggleSpeaker()
+        await controller.toggleMute()
+        let car = HandsFreeDevice(id: "car", name: "Voiture")
+        call.handsFreeDevices = [car]
+        XCTAssertEqual(controller.handsFreeDevices, [car])
+        XCTAssertTrue(controller.selectHandsFree(car))
+        XCTAssertEqual(call.requestedDevice, car)
+        XCTAssertFalse(controller.speaker)
+        XCTAssertNil(controller.activeHandsFree)
+        call.activeHandsFree = car
+        await call.emit(.routeChanged)
+        XCTAssertEqual(controller.activeHandsFree, car)
+        XCTAssertTrue(call.muted)
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertEqual(authenticator.askCount, 1)
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(transport.requests.count, 2)
+        await controller.end()
+        XCTAssertNil(controller.activeHandsFree)
+        XCTAssertTrue(controller.handsFreeDevices.isEmpty)
+        XCTAssertFalse(controller.selectHandsFree(car))
+    }
+
+    func testHandsFreeDisconnectMutesAndDoesNotReopenTheMicrophoneOnReconnect() async {
+        let car = HandsFreeDevice(id: "car", name: "Voiture")
+        transport.responses = [opened, response(204)]
+        await controller.start()
+        call.activeHandsFree = car
+        await call.emit(.sessionStarted)
+        XCTAssertEqual(controller.activeHandsFree, car)
+
+        call.activeHandsFree = nil
+        await call.emit(.routeChanged)
+        await call.emit(.headsetLost)
+        XCTAssertNil(controller.activeHandsFree)
+        XCTAssertTrue(call.muted)
+        XCTAssertFalse(controller.selectHandsFree(car))
+
+        call.handsFreeDevices = [car]
+        call.activeHandsFree = car
+        await call.emit(.routeChanged)
+        XCTAssertEqual(controller.activeHandsFree, car)
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertTrue(call.muted)
+        XCTAssertFalse(call.hungUp)
+    }
+
+    func testHandsFreeSelectionFailureKeepsTheCurrentCallAndSpeaker() async {
+        await startLiveSession()
+        controller.toggleSpeaker()
+        let car = HandsFreeDevice(id: "car", name: "Voiture")
+        call.handsFreeDevices = [car]
+        call.speakerError = VoiceCallError.failed
+        XCTAssertFalse(controller.selectHandsFree(car))
+        XCTAssertTrue(controller.speaker)
+        XCTAssertNil(controller.activeHandsFree)
+        XCTAssertEqual(controller.state, .live(muted: false))
+        XCTAssertEqual(transport.requests.count, 1)
+    }
+
     // MARK: Helpers
 
     private func makeController(callStartError: Error? = nil, acceptError: Error? = nil) -> VoiceSessionController {

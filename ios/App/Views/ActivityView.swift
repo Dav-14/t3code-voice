@@ -6,6 +6,9 @@ struct ActivityView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var session: VoiceSessionController
     @State private var confirmForget = false
+    @State private var devices: [HandsFreeDevice] = []
+    @State private var choosingDevice = false
+    @State private var routeFailed = false
 
     var body: some View {
         NavigationStack {
@@ -87,6 +90,34 @@ struct ActivityView: View {
                     }
                     Button("Fin", role: .destructive) { Task { await session.end() } }
                         .buttonStyle(.borderedProminent)
+                }
+                if session.state.isLive {
+                    Button {
+                        devices = session.handsFreeDevices
+                        choosingDevice = true
+                    } label: {
+                        Label(session.activeHandsFree?.name ?? "Audio mains libres", systemImage: "headphones")
+                            .font(.subheadline)
+                            .lineLimit(1)
+                    }
+                    .confirmationDialog("Audio mains libres", isPresented: $choosingDevice, titleVisibility: .visible) {
+                        ForEach(devices) { device in
+                            Button(device.name) { routeFailed = !session.selectHandsFree(device) }
+                        }
+                        Button("Automatique (iOS)") { routeFailed = !session.selectHandsFree(nil) }
+                        Button("Annuler", role: .cancel) {}
+                    } message: {
+                        if devices.isEmpty {
+                            Text("Aucun kit mains libres détecté. Vérifie la connexion Bluetooth pour les appels.")
+                        } else {
+                            Text("Choisis un appareil pour le micro et le son.")
+                        }
+                    }
+                    .alert("Changement audio impossible", isPresented: $routeFailed) {
+                        Button("OK", role: .cancel) {}
+                    } message: {
+                        Text("Vérifie la connexion Bluetooth et réessaie.")
+                    }
                 }
             case .ending:
                 Text(session.state.label ?? "").foregroundStyle(.secondary)

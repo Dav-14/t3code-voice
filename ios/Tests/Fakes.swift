@@ -94,6 +94,14 @@ final class FakeVoiceCall: VoiceCall {
     }
 
     var outputIsSpeaker: Bool { speakerOn }
+    var handsFreeDevices: [HandsFreeDevice] = []
+    var activeHandsFree: HandsFreeDevice?
+    private(set) var requestedDevice: HandsFreeDevice?
+
+    func preferHandsFree(_ device: HandsFreeDevice?) throws {
+        try setSpeaker(false)
+        requestedDevice = device
+    }
 
     /// iOS moves the voice off the speaker, as when AirPods connect, and reports the new route.
     func leaveSpeaker() async {

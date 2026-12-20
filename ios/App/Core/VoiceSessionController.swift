@@ -112,6 +112,12 @@ enum VoiceCallEvent: Equatable {
     case headsetMuteChanged(muted: Bool)
 }
 
+/// Only Bluetooth devices offering two-way audio. Names need not be unique.
+struct HandsFreeDevice: Identifiable, Equatable {
+    let id: String
+    let name: String
+}
+
 /// One WebRTC call to the voice engine, with the audio session. A new one for each session.
 @MainActor
 protocol VoiceCall: AnyObject {
@@ -121,6 +127,10 @@ protocol VoiceCall: AnyObject {
     /// Sends the voice to the iPhone speaker, or back to the earpiece or the headset. It
     /// changes only the output: the audio session stays active.
     func setSpeaker(_ on: Bool) throws
+    var handsFreeDevices: [HandsFreeDevice] { get }
+    var activeHandsFree: HandsFreeDevice? { get }
+    /// Nil returns routing to iOS.
+    func preferHandsFree(_ device: HandsFreeDevice?) throws
     /// Whether the voice goes to the iPhone speaker now.
     var outputIsSpeaker: Bool { get }
     /// Closes the connection and the microphone. Safe to call twice.
@@ -148,6 +158,26 @@ final class VoiceSessionController: ObservableObject {
     /// The voice goes to the iPhone speaker. Off at the start of each session: an answer about
     /// the code must not play aloud in a room by surprise (decided by Thomas in #19).
     @Published private(set) var speaker = false
+    @Published private(set) var activeHandsFree: HandsFreeDevice?
+
+    var handsFreeDevices: [HandsFreeDevice] {
+        guard state.isLive else { return [] }
+        return call?.handsFreeDevices ?? []
+    }
+
+    /// The request can succeed before the new route is active.
+    func selectHandsFree(_ device: HandsFreeDevice?) -> Bool {
+        guard state.isLive, let call else { return false }
+        if let device, !call.handsFreeDevices.contains(device) { return false }
+        do {
+            try call.preferHandsFree(device)
+            showSpeaker(false)
+            activeHandsFree = call.activeHandsFree
+            return true
+        } catch {
+            return false
+        }
+    }
 
     private let client: CompanionClient
     private let authenticator: Authenticator
@@ -249,12 +279,14 @@ final class VoiceSessionController: ObservableObject {
         switch event {
         case .sessionStarted:
             guard state == .connecting else { return }
+            activeHandsFree = call.activeHandsFree
             show(.live(muted: false))
             feedback.playStartSound()
             if muteWhenLive { await setMuted(true) }
         case .sessionClosed:
             await finish(.voice)
         case .routeChanged:
+            activeHandsFree = call.activeHandsFree
             // The event can arrive after a tap turned the speaker on again, so read the route
             // now. A route change only ever turns the speaker off (spec #15, "Audio").
             if !call.outputIsSpeaker { showSpeaker(false) }
@@ -288,6 +320,7 @@ final class VoiceSessionController: ObservableObject {
         guard state == .connecting || state.isLive else { return }
         if case let .error(failure) = reason { lastFailure = failure }
         show(.ending(reason))
+        activeHandsFree = nil
         call?.hangUp()
         call = nil
         showSpeaker(false)

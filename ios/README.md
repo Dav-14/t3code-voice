@@ -25,3 +25,25 @@ When a conversation already runs, starting again does nothing.
 
 Open the app once after installing it: iOS lists its Siri phrase and its shortcut only after
 the first launch.
+
+## Continue on a Bluetooth car kit
+
+This uses the standard iPhone build and Bluetooth Hands-Free Profile (HFP).
+It adds no CarPlay scene and needs no CarPlay entitlement. Test while parked
+with CarPlay disconnected and the car paired for Bluetooth calls. A music-only
+Bluetooth connection does not provide a microphone.
+
+1. Start a conversation on the iPhone. Connect the car kit during the call.
+2. If iOS has not switched automatically, tap **Audio mains libres** (or the
+   current device name) and select the car. Reopen the menu to refresh it.
+   **Automatique (iOS)** clears the input preference.
+3. Check that the car name appears after both audio directions switch. Ask a
+   follow-up with the phone locked. Verify the microphone and speakers in the
+   car, no second start sound, and no new session on the companion.
+4. Repeat while muted. Disconnect the car while listening. The existing
+   headset-loss policy mutes the call when iOS reports the HFP device lost.
+   Reconnecting must not unmute it. Explicitly resume when ready.
+
+A vehicle may switch away from HFP when wired or wireless CarPlay starts.
+This path only handles Bluetooth call audio. Apple's CarPlay voice-control
+requirements still apply for recording through CarPlay.
