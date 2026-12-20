@@ -4,10 +4,8 @@
 
 /** What is left of the plan's quota, in whole percents (0 to 100). */
 export interface PlanQuotaReading {
-  /** Left in the 5-hour window, or null when the plan reports no such window. */
-  fiveHourPercentLeft: number | null;
-  /** Left in the weekly window, or null when the plan reports no such window. */
-  weekPercentLeft: number | null;
+  /** Lowest percentage left across the plan's windows, or null if its quota is unknown. */
+  lowestRemainingPercent: number | null;
   /** A limit is reached, or the plan does not say usage is allowed: no session may draw from it. */
   limitReached: boolean;
 }

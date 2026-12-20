@@ -340,8 +340,7 @@ export class FakeVoiceEngine implements VoiceEngine {
 /** A plan quota that reads what the test sets, or fails like an unreadable quota. */
 export class FakePlanQuota implements PlanQuota {
   reading: PlanQuotaReading | "unreadable" = {
-    fiveHourPercentLeft: 80,
-    weekPercentLeft: 90,
+    lowestRemainingPercent: 80,
     limitReached: false,
   };
 

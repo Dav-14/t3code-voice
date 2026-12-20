@@ -404,7 +404,7 @@ describe("voice sessions", () => {
       voice: { codexModel: "gpt-5.6-sol", acceptedCodexVersions: ["0.164.0"] },
     };
     const run = serve(store);
-    run.planQuota.reading = { fiveHourPercentLeft: 50, weekPercentLeft: 50, limitReached: false };
+    run.planQuota.reading = { lowestRemainingPercent: 50, limitReached: false };
     await settle();
 
     const result = await run.started[0]?.voiceSessions.open("d1", {
@@ -425,7 +425,7 @@ describe("voice sessions", () => {
     const store = setUpStore();
     store.config = { t3: { baseUrl: "http://127.0.0.1:3773" }, voice: { minPlanQuotaPercent: 60 } };
     const run = serve(store);
-    run.planQuota.reading = { fiveHourPercentLeft: 50, weekPercentLeft: 90, limitReached: false };
+    run.planQuota.reading = { lowestRemainingPercent: 50, limitReached: false };
     await settle();
 
     await run.started[0]?.voiceSessions.open("d1", { sdpOffer: "v=0", timeZone: null });
@@ -440,7 +440,7 @@ describe("voice sessions", () => {
     const store = setUpStore();
     store.openAiKey = null;
     const run = serve(store);
-    run.planQuota.reading = { fiveHourPercentLeft: 50, weekPercentLeft: 50, limitReached: false };
+    run.planQuota.reading = { lowestRemainingPercent: 50, limitReached: false };
     await settle();
 
     const result = await run.started[0]?.voiceSessions.open("d1", {

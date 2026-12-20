@@ -226,8 +226,8 @@ session stays on it until it ends:
 - **GPT-Live** (`gpt-live-1`), with the OpenAI key in `openai.env`, at $0.05 per minute.
 
 When a session opens, the companion reads the plan's quota (`account/rateLimits/read`, on a
-short-lived `codex app-server`, about 1 s). It takes the lower of the two limits, the 5-hour
-window and the week:
+short-lived `codex app-server`, about 1 s). It uses the lowest percentage left across the
+windows Codex reports. Some accounts report only a weekly window:
 
 | What the companion finds | Engine |
 |---|---|

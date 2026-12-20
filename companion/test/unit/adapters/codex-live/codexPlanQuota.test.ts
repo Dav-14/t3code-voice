@@ -1,5 +1,4 @@
-// The plan quota read through a fake Codex app-server: what is left in the 5-hour window and
-// in the week, and when the quota counts as unreadable.
+// The plan quota read through a fake Codex app-server, including plans with one window.
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
@@ -15,18 +14,17 @@ function setup() {
   const quota = new CodexPlanQuota({
     startAppServer: () => rpc,
     clock,
-    acceptedVersions: ["0.163.0"],
+    acceptedVersions: ["0.163.0", "0.167.1"],
   });
   return { rpc, clock, quota };
 }
 
 describe("reading the plan's quota from Codex", () => {
-  test("returns the percent left in the 5-hour window and in the week", async () => {
+  test("uses the lowest remaining quota across both windows", async () => {
     const { rpc, quota } = setup();
     rpc.limits = rateLimits({ fiveHourUsed: 38, weekUsed: 25 });
     assert.deepEqual(await quota.read(), {
-      fiveHourPercentLeft: 62,
-      weekPercentLeft: 75,
+      lowestRemainingPercent: 62,
       limitReached: false,
     });
   });
@@ -55,16 +53,35 @@ describe("reading the plan's quota from Codex", () => {
     assert.equal((await quota.read()).limitReached, true);
   });
 
-  test("a window Codex does not report is left out", async () => {
+  test("uses the weekly quota when Codex reports it as the only window", async () => {
     const { rpc, quota } = setup();
-    const limits = rateLimits({ fiveHourUsed: 10 });
-    limits.rateLimitsByLimitId.codex.secondary = null;
+    rpc.version = "0.167.1";
+    const limits = rateLimits({ weekUsed: 25 });
+    const snapshot = limits.rateLimitsByLimitId.codex;
+    snapshot.primary = snapshot.secondary;
+    snapshot.secondary = null;
     rpc.limits = limits;
     assert.deepEqual(await quota.read(), {
-      fiveHourPercentLeft: 90,
-      weekPercentLeft: null,
+      lowestRemainingPercent: 75,
       limitReached: false,
     });
+  });
+
+  test("reports unknown quota when Codex returns no windows", async () => {
+    const { rpc, quota } = setup();
+    const limits = rateLimits();
+    limits.rateLimitsByLimitId.codex.primary = null;
+    limits.rateLimitsByLimitId.codex.secondary = null;
+    rpc.limits = limits;
+    assert.equal((await quota.read()).lowestRemainingPercent, null);
+  });
+
+  test("reports unknown quota if a reported window lacks usable usage", async () => {
+    const { rpc, quota } = setup();
+    const limits = rateLimits();
+    limits.rateLimitsByLimitId.codex.secondary.usedPercent = null;
+    rpc.limits = limits;
+    assert.equal((await quota.read()).lowestRemainingPercent, null);
   });
 
   test("is unreadable on a Codex version that is not pinned", async () => {

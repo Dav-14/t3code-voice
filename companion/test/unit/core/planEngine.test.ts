@@ -22,16 +22,12 @@ import {
 const MINUTE = 60_000;
 const TODAY = "2026-10-26";
 
-function quota(fiveHour: number | null, week: number | null, limitReached = false) {
-  return {
-    fiveHourPercentLeft: fiveHour,
-    weekPercentLeft: week,
-    limitReached,
-  } satisfies PlanQuotaReading;
+function quota(lowestRemainingPercent: number | null, limitReached = false): PlanQuotaReading {
+  return { lowestRemainingPercent, limitReached };
 }
 
 function setup({
-  reading = quota(80, 90) as PlanQuotaReading | "unreadable",
+  reading = quota(80) as PlanQuotaReading | "unreadable",
   withApiEngine = true,
   usage = [] as UsageRecord[],
 } = {}) {
@@ -83,7 +79,7 @@ function setup({
 
 describe("picking the engine when a session opens", () => {
   test("opens on the plan engine when 20 % or more of the quota is left", async () => {
-    const { apiEngine, planEngine, open } = setup({ reading: quota(20, 35) });
+    const { apiEngine, planEngine, open } = setup({ reading: quota(20) });
     const result = await open();
     assert.equal(result.status, "opened");
     assert.equal(planEngine.sessions.length, 1);
@@ -91,8 +87,8 @@ describe("picking the engine when a session opens", () => {
     assert.equal(apiEngine.sessions.length, 0);
   });
 
-  test("opens on the API engine when the lower of the two limits is under 20 %", async () => {
-    const { apiEngine, planEngine, logs, open } = setup({ reading: quota(90, 19) });
+  test("opens on the API engine when the lowest remaining quota is under 20 %", async () => {
+    const { apiEngine, planEngine, logs, open } = setup({ reading: quota(19) });
     const result = await open();
     assert.equal(result.status, "opened");
     assert.equal(apiEngine.sessions.length, 1);
@@ -101,14 +97,14 @@ describe("picking the engine when a session opens", () => {
   });
 
   test("opens on the API engine when the plan says a limit is reached", async () => {
-    const { apiEngine, planEngine, open } = setup({ reading: quota(60, 60, true) });
+    const { apiEngine, planEngine, open } = setup({ reading: quota(60, true) });
     await open();
     assert.equal(apiEngine.sessions.length, 1);
     assert.equal(planEngine.sessions.length, 0);
   });
 
-  test("opens on the API engine when the plan reports only one of its two limits", async () => {
-    const { apiEngine, planEngine, open } = setup({ reading: quota(80, null) });
+  test("opens on the API engine when the plan reports no usable quota", async () => {
+    const { apiEngine, planEngine, open } = setup({ reading: quota(null) });
     await open();
     assert.equal(apiEngine.sessions.length, 1);
     assert.equal(planEngine.sessions.length, 0);
@@ -139,7 +135,7 @@ describe("picking the engine when a session opens", () => {
   });
 
   test("answers unavailable without an API key when the plan engine cannot be used", async () => {
-    const { open } = setup({ withApiEngine: false, reading: quota(10, 50) });
+    const { open } = setup({ withApiEngine: false, reading: quota(10) });
     const result = await open();
     assert.equal(result.status, "unavailable");
   });
@@ -166,7 +162,7 @@ describe("the daily budget with a plan engine", () => {
   });
 
   test("no session opens when the budget is spent and the plan engine cannot be used", async () => {
-    const { apiEngine, open } = setup({ usage: [apiUsage(10)], reading: quota(5, 50) });
+    const { apiEngine, open } = setup({ usage: [apiUsage(10)], reading: quota(5) });
     const result = await open();
     assert.equal(result.status, "budget_reached");
     assert.equal(apiEngine.sessions.length, 0);
@@ -202,7 +198,7 @@ describe("the daily budget with a plan engine", () => {
     // On GPT-Live, at $0.05 per minute, 300 minutes would cost $15: over the $10 budget.
     clock.advance(300 * MINUTE);
     await sessions.close("d1", (first as { sessionId: string }).sessionId);
-    planQuota.reading = quota(10, 50);
+    planQuota.reading = quota(10);
     const second = await open("d1");
     assert.equal(second.status, "opened");
     assert.equal(apiEngine.sessions.length, 1);
