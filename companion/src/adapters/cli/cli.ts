@@ -45,10 +45,11 @@ Commands:
   setup [--t3-url URL]   Pair the companion with a T3 server (default ${DEFAULT_T3_URL}).
                          Reads the T3 pairing link from the terminal or from stdin.
   status                 Show the T3 server, its projects and the running threads.
-  serve                  Run the HTTP API the iPhone app calls (port 8787 by default).
+  serve                  Run the HTTP API for paired devices (port 8787 by default).
+  pair --desktop <hash>  Authorize the fingerprint shown in your T3 Desktop.
   pair                   Show a QR code to pair an iPhone; open for 5 minutes, works once.
-  devices list           List the paired iPhones.
-  devices revoke ID      Revoke an iPhone: its token is refused from its next request.
+  devices list           List the paired devices.
+  devices revoke ID      Revoke a device: its token is refused from its next request.
   help                   Show this help.
 
 Configuration and secrets live in ~/.config/t3voice/ (or $T3VOICE_CONFIG_DIR).`;
@@ -118,7 +119,13 @@ async function dispatch(
           new Promise<"tick">((resolve) => setTimeout(() => resolve("tick"), ms)),
           stopped,
         ]);
-      return await runPair({ store, out, wait });
+      const desktopFingerprint = readFlag(args, "--desktop");
+      return await runPair({
+        store,
+        out,
+        wait,
+        ...(desktopFingerprint ? { desktopFingerprint } : {}),
+      });
     }
     case "devices": {
       const [subcommand, id] = args;

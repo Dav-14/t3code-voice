@@ -23,12 +23,22 @@ export async function openPairingWindow(
 ): Promise<{ code: string; window: PairingWindow }> {
   // 128 random bits: the code travels in a QR code, so it can be long.
   const code = randomSecret(16);
+  return { code, window: await authorizePairing(store, now, sha256(code)) };
+}
+
+/** A Desktop client keeps the random code and shows only its fingerprint. */
+export async function authorizePairing(
+  store: ConfigStore,
+  now: number,
+  codeSha256: string,
+): Promise<PairingWindow> {
+  if (!/^[a-f0-9]{64}$/.test(codeSha256)) throw new Error("Invalid Desktop fingerprint.");
   const window = {
-    codeSha256: sha256(code),
+    codeSha256,
     expiresAt: new Date(now + PAIRING_WINDOW_MS).toISOString(),
   };
   await store.savePairingWindow(window);
-  return { code, window };
+  return window;
 }
 
 export type PairingResult =

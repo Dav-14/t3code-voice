@@ -2,7 +2,7 @@
 // `t3-voice serve` checks the code (POST /pair) and saves the device with the code's hash.
 
 import { renderUnicodeCompact } from "uqr";
-import { openPairingWindow, PAIRING_WINDOW_MS } from "../../core/pairing.ts";
+import { authorizePairing, openPairingWindow, PAIRING_WINDOW_MS } from "../../core/pairing.ts";
 import { ConfigError, type ConfigStore } from "../../ports/configStore.ts";
 
 const POLL_MS = 1000;
@@ -14,6 +14,7 @@ export interface PairOptions {
   now?: () => number;
   /** Waits `ms`, or less when the user presses Ctrl-C ("stop"). */
   wait(ms: number): Promise<"tick" | "stop">;
+  desktopFingerprint?: string;
   renderQr?: (text: string) => string;
 }
 
@@ -23,22 +24,37 @@ export async function runPair({
   out,
   now = Date.now,
   wait,
+  desktopFingerprint,
   renderQr = renderUnicodeCompact,
 }: PairOptions): Promise<number> {
-  const config = await store.loadConfig();
-  const publicUrl = config?.server?.publicUrl;
-  if (!publicUrl) {
-    throw new ConfigError(
-      `Set "server.publicUrl" in ${store.location}/config.json to the HTTPS address the ` +
-        `iPhone reaches the companion at, for example "https://voice.example.com".`,
-    );
+  const window =
+    desktopFingerprint === undefined
+      ? await showPhoneCode()
+      : await authorizePairing(store, now(), desktopFingerprint);
+  if (desktopFingerprint !== undefined) {
+    out("Confirm pairing in T3 Desktop within 5 minutes. Ctrl-C cancels.");
   }
-  const { code, window } = await openPairingWindow(store, now());
-  // The code is shown only inside the QR code: it is a secret until it is used.
-  const link = `t3voice://pair?${new URLSearchParams({ url: publicUrl, code })}`;
-  out(renderQr(link));
-  out(`Scan this QR code with T3 Voice. It works once, for ${PAIRING_WINDOW_MS / 60_000} minutes.`);
-  out(`"t3-voice serve" must be running and reachable at ${publicUrl}. Ctrl-C cancels.`);
+
+  async function showPhoneCode() {
+    const config = await store.loadConfig();
+    const publicUrl = config?.server?.publicUrl;
+    if (!publicUrl) {
+      throw new ConfigError(
+        `Set "server.publicUrl" in ${store.location}/config.json to the HTTPS address the ` +
+          `iPhone reaches the companion at, for example "https://voice.example.com".`,
+      );
+    }
+    const { code, window } = await openPairingWindow(store, now());
+    // The code is shown only inside the QR code: it is a secret until it is used.
+    const link = `t3voice://pair?${new URLSearchParams({ url: publicUrl, code })}`;
+    out(renderQr(link));
+    out(
+      `Scan this QR code with T3 Voice. It works once, for ${PAIRING_WINDOW_MS / 60_000} minutes.`,
+    );
+    out(`"t3-voice serve" must be running and reachable at ${publicUrl}. Ctrl-C cancels.`);
+
+    return window;
+  }
 
   for (;;) {
     const event = await wait(POLL_MS);

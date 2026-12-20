@@ -1,0 +1,105 @@
+diff --git a/apps/desktop/src/ipc/DesktopIpcHandlers.ts b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
+index e94f76ea..4eb89e25 100644
+--- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
++++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
+@@ -1,3 +1,4 @@
++import { desktopVoice } from "./methods/voiceIpc.ts";
+ import { startFileDrag } from "./methods/fileDrag.ts";
+ import {
+   prepareWorkspaceEditor,
+@@ -194,6 +195,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+   yield* ipc.handle(revealThreadPopout);
+   yield* ipc.handle(syncHtmlFullscreen);
+   yield* ipc.handle(probeRemoteEditors);
++  yield* ipc.handle(desktopVoice);
+   yield* ipc.handle(prepareWorkspaceEditor);
+   yield* ipc.handle(openWorkspaceEditor);
+   yield* ipc.handle(closeWorkspaceEditor);
+diff --git a/apps/desktop/src/ipc/channels.ts b/apps/desktop/src/ipc/channels.ts
+index 84e55253..41bad084 100644
+--- a/apps/desktop/src/ipc/channels.ts
++++ b/apps/desktop/src/ipc/channels.ts
+@@ -164,6 +164,7 @@ export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
+ export const IS_CUSTOM_FRONTEND_CHANNEL = "desktop:is-custom-frontend";
+ export const RESTORE_BUNDLED_FRONTEND_CHANNEL = "desktop:restore-bundled-frontend";
+ export const CHOOSE_CUSTOM_FRONTEND_CHANNEL = "desktop:choose-custom-frontend";
++export const DESKTOP_VOICE_CHANNEL = "desktop:voice";
+ export const WORKSPACE_EDITOR_PREPARE_CHANNEL = "desktop:workspace-editor-prepare";
+ export const WORKSPACE_EDITOR_OPEN_CHANNEL = "desktop:workspace-editor-open";
+ export const WORKSPACE_EDITOR_CLOSE_CHANNEL = "desktop:workspace-editor-close";
+diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
+index eee06449..dbd62897 100644
+--- a/apps/desktop/src/preload.ts
++++ b/apps/desktop/src/preload.ts
+@@ -303,6 +303,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+   openSystemSettings: (pane: string) =>
+     ipcRenderer.invoke(IpcChannels.OPEN_SYSTEM_SETTINGS_CHANNEL, pane),
+   probeRemoteEditors: () => ipcRenderer.invoke(IpcChannels.PROBE_REMOTE_EDITORS_CHANNEL, undefined),
++  voice: (input) => ipcRenderer.invoke(IpcChannels.DESKTOP_VOICE_CHANNEL, input),
+   prepareWorkspaceEditor: () =>
+     ipcRenderer.invoke(IpcChannels.WORKSPACE_EDITOR_PREPARE_CHANNEL, undefined),
+   openWorkspaceEditor: (input) =>
+diff --git a/apps/web/src/components/chat/ChatHeader.tsx b/apps/web/src/components/chat/ChatHeader.tsx
+index 521cb2d7..c8ae84dc 100644
+--- a/apps/web/src/components/chat/ChatHeader.tsx
++++ b/apps/web/src/components/chat/ChatHeader.tsx
+@@ -53,6 +53,7 @@ import { observeResize } from "~/lib/observeResize";
+ import { cn } from "~/lib/utils";
+ import { textDirection } from "~/textDirection";
+ import { useClientSettings } from "../../hooks/useSettings";
++import { VoicePanel } from "./VoicePanel";
+ import { GuestShareIndicator } from "./GuestShareControls";
+ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+@@ -457,6 +458,13 @@ export const ChatHeader = memo(function ChatHeader({
+           ) : null}
+         </WorkspaceBreadcrumbItem>
+       </WorkspaceBreadcrumb>
++      {isServerThread && window.desktopBridge?.voice && canOperateThread ? (
++        <VoicePanel
++          key={activeThreadEnvironmentId}
++          environmentId={activeThreadEnvironmentId}
++          voice={window.desktopBridge.voice}
++        />
++      ) : null}
+       {openIn}
+       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+     </div>
+diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
+index e2d0dace..97cbff68 100644
+--- a/packages/contracts/src/ipc.ts
++++ b/packages/contracts/src/ipc.ts
+@@ -1132,6 +1132,25 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
+ export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
+ export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
+
++export const DesktopVoiceRequest = Schema.Union([
++  Schema.Struct({ environmentId: EnvironmentId, action: Schema.Literal("status") }),
++  Schema.Struct({ environmentId: EnvironmentId, action: Schema.Literal("pair") }),
++  Schema.Struct({ environmentId: EnvironmentId, action: Schema.Literal("open"), sdp: Schema.String }),
++  Schema.Struct({
++    environmentId: EnvironmentId,
++    action: Schema.Literals(["mute", "unmute", "close"]),
++    sessionId: Schema.String,
++  }),
++]);
++export type DesktopVoiceRequest = typeof DesktopVoiceRequest.Type;
++
++export const DesktopVoiceResult = Schema.Union([
++  Schema.Struct({ state: Schema.Literals(["ready", "failed"]) }),
++  Schema.Struct({ state: Schema.Literal("authorize"), fingerprint: Schema.String }),
++  Schema.Struct({ state: Schema.Literal("opened"), sessionId: Schema.String, sdp: Schema.String }),
++]);
++export type DesktopVoiceResult = typeof DesktopVoiceResult.Type;
++
+ export interface DesktopBridge {
+   isCustomFrontend?: () => boolean;
+   restoreBundledFrontend?: () => Promise<void>;
+@@ -1254,6 +1273,7 @@ export interface DesktopBridge {
+   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;
+   checkSystemPermission: (pane: SystemSettingsPane) => Promise<boolean>;
+   probeRemoteEditors: () => Promise<readonly EditorId[]>;
++  voice?: (input: DesktopVoiceRequest) => Promise<DesktopVoiceResult>;
+   prepareWorkspaceEditor?: () => Promise<{ readonly publicKey: string }>;
+   openWorkspaceEditor?: (input: DesktopWorkspaceEditorInput) => Promise<void>;
+   closeWorkspaceEditor?: (input: DesktopWorkspaceEditorCloseInput) => Promise<void>;

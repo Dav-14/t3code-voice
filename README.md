@@ -19,6 +19,13 @@ https://github.com/user-attachments/assets/d106c9c4-7c14-4b84-953e-bb87429b6266
 > **Status: early MVP, French only.** It works end to end on the author's own T3 server. The assistant speaks French today, and the app UI is in French. English is
 > the most wanted contribution: see [Contributing](#contributing).
 
+## Private Desktop build
+
+The [Desktop integration](desktop/README.md) adds a voice panel to the modified
+T3 Code workspace preview. It uses the selected environment's existing tunnel
+and a separately paired Desktop device. The [iPhone and CarPlay build](ios/README.md)
+can continue to use the same companion.
+
 ## What it does today
 
 - **Start a conversation** with the Action Button, Siri, Control Center or the app.

@@ -46,6 +46,36 @@ const codeOf = (qrText: string) => new URL(qrText).searchParams.get("code") ?? "
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 describe("t3-voice pair", () => {
+  test("Desktop authorizes a fingerprint without a public URL or a QR code", async () => {
+    const store = new InMemoryConfigStore();
+    const fingerprint = sha256("desktop-private-code");
+    const lines: string[] = [];
+    const result = await runPair({
+      store,
+      desktopFingerprint: fingerprint,
+      now: () => START,
+      out: (line) => lines.push(line),
+      wait: async () => {
+        assert.equal(openWindow(store)?.codeSha256, fingerprint);
+        store.devices.push(pairedDevice({ pairingCodeSha256: fingerprint }));
+        return "tick";
+      },
+    });
+    assert.equal(result, 0);
+    assert.equal(openWindow(store), null);
+    assert.ok(!lines.join("").includes("t3voice://"));
+    await assert.rejects(
+      runPair({
+        store,
+        desktopFingerprint: "../invalid",
+        out: () => {},
+        wait: async () => "stop",
+      }),
+      /fingerprint/,
+    );
+    assert.equal(openWindow(store), null);
+  });
+
   test("shows a QR code with the public URL and a one-time code, never the code as text", async () => {
     const store = setUpStore();
     let windowWhileOpen = openWindow(store);

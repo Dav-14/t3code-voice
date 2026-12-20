@@ -397,7 +397,7 @@ reads `/.well-known/t3/environment` and refuses to run unless:
 
 - the orchestration protocol is 2;
 - the server version is one it was tested with (`DEFAULT_T3_PIN` in
-  `src/adapters/t3-websocket/compatibility.ts`, currently `0.1.0` and `0.1.1`);
+  `src/adapters/t3-websocket/compatibility.ts`, currently `0.1.0`, `0.1.1`, `0.1.9`, `0.1.17` and `0.1.17-preview.20261220.1`);
 - the capabilities it requires are advertised (none yet: add a flag to the pin when a
   feature starts to depend on it).
 
