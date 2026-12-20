@@ -228,6 +228,13 @@ final class VoiceSessionController: ObservableObject {
         await finish(.user)
     }
 
+    /// Release a manual iPhone speaker override so iOS can route the existing call.
+    /// Attaching a display never starts a session or unmutes the microphone.
+    func connectCarPlay() {
+        guard state.isLive, speaker else { return }
+        toggleSpeaker()
+    }
+
     /// The Speaker button, in the app or on the Live Activity.
     func toggleSpeaker() {
         if state == .idle {

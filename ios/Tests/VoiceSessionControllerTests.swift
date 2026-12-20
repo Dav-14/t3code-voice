@@ -487,6 +487,48 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(feedback.speakerShown, [true])
     }
 
+    func testCarPlayTakesOverAMutedCallWithoutRestartingIt() async {
+        await startLiveSession()
+        controller.toggleSpeaker()
+        await controller.toggleMute()
+
+        controller.connectCarPlay()
+        controller.connectCarPlay()
+
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertTrue(call.muted)
+        XCTAssertFalse(call.speakerOn)
+        XCTAssertFalse(controller.speaker)
+        XCTAssertFalse(call.hungUp)
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(authenticator.askCount, 1)
+        XCTAssertEqual(feedback.startSounds, 1)
+        XCTAssertEqual(transport.requests.map { $0.url?.path }, ["/sessions", "/sessions/s1/events"])
+    }
+
+    func testCarPlayFollowsThePhoneFromIdleThroughRemoteClosure() async {
+        controller.connectCarPlay()
+        XCTAssertEqual(CarPlayStatus(controller.state), .idle)
+        XCTAssertEqual(authenticator.askCount, 0)
+        XCTAssertTrue(transport.requests.isEmpty)
+        XCTAssertTrue(calls.isEmpty)
+
+        transport.responses = [opened, response(204), response(204)]
+        await controller.start()
+        controller.connectCarPlay()
+        XCTAssertEqual(CarPlayStatus(controller.state), .connecting)
+        await call.emit(.sessionStarted)
+        XCTAssertEqual(CarPlayStatus(controller.state), .listening)
+        await controller.toggleMute()
+        XCTAssertEqual(CarPlayStatus(controller.state), .muted)
+        await controller.toggleMute()
+        XCTAssertEqual(CarPlayStatus(controller.state), .listening)
+        await call.emit(.sessionClosed)
+        XCTAssertEqual(CarPlayStatus(controller.state), .idle)
+        XCTAssertTrue(call.hungUp)
+        XCTAssertEqual(transport.requests.count, 3)
+    }
+
     // MARK: Helpers
 
     private func makeController(callStartError: Error? = nil, acceptError: Error? = nil) -> VoiceSessionController {

@@ -1,0 +1,22 @@
+# Generate with xcodegen generate --spec project-carplay.yml (iOS 26.4 SDK or later).
+include:
+  - project.yml
+targets:
+  T3Voice:
+    sources:
+      - CarPlay
+    dependencies:
+      - sdk: CarPlay.framework
+    entitlements:
+      path: App/CarPlay.entitlements
+      properties:
+        com.apple.developer.carplay-voice-based-conversation: true
+    info:
+      properties:
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations:
+            CPTemplateApplicationSceneSessionRoleApplication:
+              - UISceneClassName: CPTemplateApplicationScene
+                UISceneConfigurationName: T3 Voice CarPlay
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
