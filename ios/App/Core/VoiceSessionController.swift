@@ -102,6 +102,8 @@ enum VoiceCallEvent: Equatable {
     case sessionStarted
     /// `session.closed` on the data channel: the session ended on the voice engine's side.
     case sessionClosed
+    /// A hangup from the system call controls.
+    case systemEnded
     /// The audio route changed: a headset came or went, or the speaker was turned on or off.
     case routeChanged
     /// The peer connection or the data channel failed.
@@ -134,7 +136,8 @@ protocol VoiceCall: AnyObject {
     /// Whether the voice goes to the iPhone speaker now.
     var outputIsSpeaker: Bool { get }
     /// Closes the connection and the microphone. Safe to call twice.
-    func hangUp()
+    func hangUp(reason: EndReason)
+    func connected(muted: Bool)
     /// Sends silence instead of the microphone, or the microphone again.
     func setMuted(_ muted: Bool)
 }
@@ -279,10 +282,13 @@ final class VoiceSessionController: ObservableObject {
         switch event {
         case .sessionStarted:
             guard state == .connecting else { return }
+            call.connected(muted: muteWhenLive)
             activeHandsFree = call.activeHandsFree
             show(.live(muted: false))
             feedback.playStartSound()
             if muteWhenLive { await setMuted(true) }
+        case .systemEnded:
+            await finish(.user)
         case .sessionClosed:
             await finish(.voice)
         case .routeChanged:
@@ -321,7 +327,7 @@ final class VoiceSessionController: ObservableObject {
         if case let .error(failure) = reason { lastFailure = failure }
         show(.ending(reason))
         activeHandsFree = nil
-        call?.hangUp()
+        call?.hangUp(reason: reason)
         call = nil
         showSpeaker(false)
         let session = self.session

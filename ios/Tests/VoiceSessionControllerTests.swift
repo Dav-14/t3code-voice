@@ -549,6 +549,41 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(transport.requests.count, 1)
     }
 
+    func testSystemHangupWhileConnectingClosesTheCompanionAndIgnoresLateEvents() async {
+        transport.responses = [opened, response(204)]
+        await controller.start()
+        await call.emit(.systemEnded)
+        await call.emit(.sessionStarted)
+        await call.emit(.systemEnded)
+        XCTAssertEqual(call.connections, 0)
+        XCTAssertEqual(call.endReason, .user)
+        XCTAssertTrue(call.hungUp)
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertNil(controller.lastFailure)
+        XCTAssertEqual(feedback.startSounds, 0)
+        XCTAssertEqual(transport.requests.map { $0.httpMethod }, ["POST", "DELETE"])
+    }
+
+    func testSystemCallConnectsOnlyOnceAndEndsWithTheRemoteSession() async {
+        await startLiveSession()
+        await call.emit(.sessionStarted)
+        XCTAssertEqual(call.connections, 1)
+        await call.emit(.sessionClosed)
+        XCTAssertEqual(call.endReason, .voice)
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertEqual(transport.requests.count, 1)
+    }
+
+    func testMuteDuringCallSetupDoesNotOpenTheMicrophoneWhenConnected() async {
+        transport.responses = [opened, response(204)]
+        await controller.start()
+        await call.emit(.headsetMuteChanged(muted: true))
+        await call.emit(.sessionStarted)
+        XCTAssertEqual(call.mutedAtConnection, true)
+        XCTAssertTrue(call.muted)
+        XCTAssertEqual(controller.state, .live(muted: true))
+    }
+
     // MARK: Helpers
 
     private func makeController(callStartError: Error? = nil, acceptError: Error? = nil) -> VoiceSessionController {

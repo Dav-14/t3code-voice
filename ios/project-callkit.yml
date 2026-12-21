@@ -1,0 +1,13 @@
+# Personal outgoing voice call experiment. No CarPlay scene or incoming calls.
+include:
+  - project.yml
+targets:
+  T3Voice:
+    dependencies:
+      - sdk: CallKit.framework
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) VOICE_CALLKIT"
+    info:
+      properties:
+        UIBackgroundModes: [voip]

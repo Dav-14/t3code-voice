@@ -75,7 +75,17 @@ final class FakeVoiceCall: VoiceCall {
         acceptedAnswer = answer
     }
 
-    func hangUp() {
+    private(set) var connections = 0
+    private(set) var endReason: EndReason?
+
+    private(set) var mutedAtConnection: Bool?
+    func connected(muted: Bool) {
+        connections += 1
+        mutedAtConnection = muted
+    }
+
+    func hangUp(reason: EndReason) {
+        endReason = reason
         hungUp = true
     }
 

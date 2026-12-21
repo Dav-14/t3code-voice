@@ -20,6 +20,9 @@ final class WebRTCCall: VoiceCall {
     /// WebRTC keeps only a weak reference to its delegate.
     private var observer: CallObserver?
     private var hungUp = false
+    #if VOICE_CALLKIT
+    private let systemID = UUID()
+    #endif
     /// Only the call that activated the audio session deactivates it.
     private var audioActive = false
     private var routeChangeObserver: NSObjectProtocol?
@@ -29,9 +32,18 @@ final class WebRTCCall: VoiceCall {
         do {
             // End may come while iOS asks for the microphone, or while WebRTC makes the offer.
             try stopIfHungUp()
-            try activateAudioSession()
             let observer = CallObserver(onEvent: onEvent)
             self.observer = observer
+            #if VOICE_CALLKIT
+            try await SystemCallProvider.shared.start(systemID) { [weak observer] event in
+                observer?.report(event)
+            }
+            try stopIfHungUp()
+            audioActive = true
+            #else
+            try Self.configureAudioSession()
+            audioActive = true
+            #endif
             watchHeadset(observer: observer)
             let peer = try makePeer(observer: observer)
             watchRouteChanges(observer: observer)
@@ -101,15 +113,29 @@ final class WebRTCCall: VoiceCall {
         AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker }
     }
 
-    func hangUp() {
+    func connected(muted: Bool) {
+        #if VOICE_CALLKIT
+        microphone?.isEnabled = !muted
+        SystemCallProvider.shared.connected(systemID)
+        #endif
+    }
+
+    func hangUp(reason: EndReason) {
+        #if VOICE_CALLKIT
+        SystemCallProvider.shared.finish(systemID, reason: reason)
+        #endif
         hungUp = true
         release()
     }
 
     func setMuted(_ muted: Bool) {
         microphone?.isEnabled = !muted
+        #if VOICE_CALLKIT
+        SystemCallProvider.shared.setMuted(muted, for: systemID)
+        #else
         // Keeps the AirPods' own mute state, and the system's mute sound, in step.
         try? AVAudioApplication.shared.setInputMuted(muted)
+        #endif
     }
 
     /// Reports the AirPods taken out, and the stem pressed when iOS passes it to the app.
@@ -151,7 +177,9 @@ final class WebRTCCall: VoiceCall {
         }
         routeObserver = nil
         muteObserver = nil
+        #if !VOICE_CALLKIT
         try? AVAudioApplication.shared.setInputMuted(false)
+        #endif
         microphone = nil
         dataChannel?.delegate = nil
         dataChannel?.close()
@@ -167,13 +195,15 @@ final class WebRTCCall: VoiceCall {
         audio.isAudioEnabled = false
         audio.lockForConfiguration()
         try? AVAudioSession.sharedInstance().setPreferredInput(nil)
+        #if !VOICE_CALLKIT
         try? audio.setActive(false)
+        #endif
         audio.unlockForConfiguration()
     }
 
     /// `.playAndRecord` / `.voiceChat` / `.allowBluetoothHFP`, with WebRTC in manual audio:
-    /// the app, not WebRTC, decides when the audio session is active.
-    private func activateAudioSession() throws {
+    /// CallKit owns activation in the outgoing-call build.
+    static func configureAudioSession() throws {
         let audio = RTCAudioSession.sharedInstance()
         audio.useManualAudio = true
         audio.isAudioEnabled = false
@@ -184,11 +214,14 @@ final class WebRTCCall: VoiceCall {
         RTCAudioSessionConfiguration.setWebRTC(config)
         audio.lockForConfiguration()
         defer { audio.unlockForConfiguration() }
+        #if VOICE_CALLKIT
+        try audio.setConfiguration(config)
+        #else
         try audio.setConfiguration(config, active: true)
-        audioActive = true
         // Each session starts on the earpiece or the headset, even if the last one used the speaker.
         try? audio.overrideOutputAudioPort(.none)
         audio.isAudioEnabled = true
+        #endif
     }
 
     /// iOS drops the speaker when a headset comes or goes. It never turns the speaker on by
@@ -212,6 +245,10 @@ final class WebRTCCall: VoiceCall {
             throw VoiceCallError.failed
         }
         let microphone = Self.factory.audioTrack(with: Self.factory.audioSource(with: constraints), trackId: "mic")
+        #if VOICE_CALLKIT
+        // Negotiate audio first. Only send speech after session.started.
+        microphone.isEnabled = false
+        #endif
         peer.add(microphone, streamIds: ["t3voice"])
         self.microphone = microphone
         let channel = peer.dataChannel(forLabel: "oai-events", configuration: RTCDataChannelConfiguration())
@@ -248,7 +285,7 @@ private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataCh
         lock.lock()
         defer { lock.unlock() }
         guard !ended else { return }
-        if event == .sessionClosed || event == .lost { ended = true }
+        if event == .sessionClosed || event == .lost || event == .systemEnded { ended = true }
         events.yield(event)
     }
 

@@ -47,3 +47,30 @@ Bluetooth connection does not provide a microphone.
 A vehicle may switch away from HFP when wired or wireless CarPlay starts.
 This path only handles Bluetooth call audio. Apple's CarPlay voice-control
 requirements still apply for recording through CarPlay.
+
+## Optional outgoing CallKit prototype
+
+For a personal device build, run `xcodegen generate --spec project-callkit.yml`
+in `ios/`, choose your signing team for the app and widget in Xcode and run the
+T3Voice scheme on the iPhone. The default `xcodegen` build keeps ordinary
+Bluetooth calling. Use a recent iOS SDK with the Bluetooth HFP option.
+
+This experiment registers the outgoing WebRTC conversation as **T3 Voice · IA**
+after authentication and microphone permission. CallKit owns audio activation.
+The build has no incoming calls, PushKit registration, phone numbers, CarPlay
+scene or CarPlay entitlement. It asks iOS to omit these calls from Recents.
+System calling controls and audio routing in a car depend on iOS and the
+vehicle. This is not a qualification for CarPlay or distribution.
+
+Test while parked with a test companion:
+
+1. Cancel Face ID or deny the microphone. Check no system call appears.
+2. Start a conversation. Check that the call connects once and the microphone
+   stays muted if muted during setup. Lock the phone and connect CarPlay.
+   Check the audio route, both audio directions and a spoken follow-up.
+3. Toggle mute on the phone and in system call controls. Test hangup in
+   both places, while connecting and while live. Verify the microphone
+   closes, the Live Activity disappears and the companion closes the session.
+4. Repeat with a remote goodbye, a failed connection, an incoming phone
+   call and a vehicle disconnect. Check that audio never resumes unmuted
+   after a headset loss and a new session can start after hangup.
