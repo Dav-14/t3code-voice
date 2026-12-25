@@ -99,8 +99,8 @@ include recordings or your turns in that history. Replies can quote you.
 
 With the optional [sidecar review queue](companion/README.md#sidecar-mode),
 an authorized server worker can publish both speakers' filtered words as one
-private Brain note per Codex call in `conversations/raw/`. The legacy exporter
-saves assistant replies externally. Deleting phone history leaves archives intact.
+private Brain note per Codex call in `conversations/raw/`. API fallback calls stay in phone history only.
+Deleting phone history leaves archives intact.
 
 ## Contributing
 

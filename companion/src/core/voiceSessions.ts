@@ -165,7 +165,7 @@ export class VoiceSessionManager implements VoiceSessions {
   constructor(options: VoiceSessionManagerOptions) {
     this.options = options;
     this.schedulePurge();
-    if (options.repositories) {
+    if (options.repositories && !options.repositories.managedByServer) {
       this.outbox = new TranscriptOutbox({
         registry: options.registry,
         repositories: options.repositories,
@@ -391,7 +391,7 @@ export class VoiceSessionManager implements VoiceSessions {
             {
               ...voiceRequest,
               skillsDirectory: request.skillsDirectory,
-              ...(request.exportTarget && { archiveVoice: true }),
+              ...(request.archiveVoice && { archiveVoice: true }),
             },
             onEvent,
           ),

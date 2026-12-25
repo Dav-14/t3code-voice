@@ -98,21 +98,13 @@ When a conversation already runs, starting again does nothing.
 Open the app once after installing it: iOS lists its Siri phrase and its shortcut only after
 the first launch.
 
-## Archive an older transcript or retry an export
+## Automatic call archives
 
-Open **⋯ → Historique vocal** and select a closed conversation. Read the assistant's
-replies before tapping **Archiver manuellement pour le Brain**. This option appears when the
-companion reports that export is available. If absent, check the companion version
-and the server archive policy.
-
-Confirm only if you want to retain an independent private copy. The iPhone sends
-the session ID through the authenticated route. The companion prepares the copy
-outside the repository. The app confirms the private archive only. It cannot
-confirm a Git commit, push or knowledge promotion.
-
-If the connection drops, retry on the same entry. If the companion reports a
-conflict, check the existing copy before proceeding. Deleting the history entry
-or waiting for it to expire does not remove a copy already exported.
+When your server has enabled archival for this pairing, the sidecar queues
+both speakers’ words after a Codex call. The server worker filters the text
+and writes one raw note. There is no manual export in sidecar mode. Previews
+and API fallback calls create no raw note. Deleting history leaves existing
+archives intact.
 
 ## Install a native build with SideStore
 

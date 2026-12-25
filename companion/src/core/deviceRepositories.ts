@@ -101,6 +101,9 @@ export class DeviceRepositories {
   async forSession(id: string) {
     const selected = await this.selection(id);
     if (!selected) return null;
+    if (this.managedByServer) {
+      return { archiveVoice: !!this.target(selected.brain) };
+    }
     const skillsDirectory = selected.skills
       ? await this.options.skills.directory(selected.skills)
       : undefined;
@@ -109,12 +112,13 @@ export class DeviceRepositories {
   }
 
   async destination(target: ExportTarget) {
-    if (this.target(target.name)?.key !== target.key) return undefined;
+    if (this.managedByServer || this.target(target.name)?.key !== target.key) return undefined;
     const directory = await this.options.brains?.directory(target.name);
     return directory ? this.options.archive(directory) : undefined;
   }
 
   async archive(id: string, bound?: ExportTarget | null) {
+    if (this.managedByServer) return undefined;
     const selected = await this.selection(id);
     if (!selected) return undefined;
     if (bound) return selected.brain === bound.name ? this.destination(bound) : undefined;

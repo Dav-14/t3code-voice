@@ -89,6 +89,7 @@ export interface VoiceSessions {
 export type SessionEvent = "mute" | "unmute";
 
 export interface OpenSessionRequest {
+  archiveVoice?: boolean;
   exportTarget?: ExportTarget;
   skillsDirectory?: string;
   settings?: VoiceSettings;

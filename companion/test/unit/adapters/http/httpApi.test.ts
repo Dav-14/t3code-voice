@@ -662,7 +662,9 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
       },
     });
     assert.equal((await repositories.forSession("d1"))?.exportTarget, undefined);
-    assert.equal((await repositories.forSession("d2"))?.exportTarget?.name, "org/brain");
+    assert.deepEqual(await repositories.forSession("d2"), { archiveVoice: true });
+    assert.deepEqual(await repositories.forSession("d1"), { archiveVoice: false });
+    assert.equal(await repositories.archive("d2"), undefined);
     assert.equal(await repositories.save("d2", { skills: "", brain: "" }), false);
   });
 
@@ -693,7 +695,8 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
     }
     const selected = await repositories.forSession("d1");
     assert.equal(selected?.skillsDirectory, undefined);
-    assert.equal(selected?.exportTarget?.name, "org/brain");
+    assert.deepEqual(selected, { archiveVoice: true });
+    assert.equal(await repositories.archive("d1"), undefined);
     assert.equal((await repositories.forSession("d2"))?.exportTarget, undefined);
     assert.equal(await repositories.forSession("unknown"), null);
   });

@@ -333,11 +333,27 @@ test("the Codex archive replaces the automatic assistant-only export and keeps p
   const result = await sessions.open("d1", {
     sdpOffer: "offer",
     timeZone: null,
-    exportTarget: { name: "org/brain", key: "test" },
+    archiveVoice: true,
   });
   assert.equal(result.status, "opened");
   assert.equal(planEngine.last.request.archiveVoice, true);
   planEngine.last.emit({ type: "speech", speaker: "assistant", text: "Bonjour" });
+  await sessions.close("d1", result.sessionId);
+  assert.equal(registry.transcript("d1", result.sessionId)?.text, "Bonjour");
+  assert.equal(registry.exportTarget("d1", result.sessionId), null);
+});
+
+test("API fallback keeps history without publishing a partial sidecar transcript", async () => {
+  const { sessions, planQuota, apiEngine, registry } = setup();
+  planQuota.reading = quota(1);
+  const result = await sessions.open("d1", {
+    sdpOffer: "offer",
+    timeZone: null,
+    archiveVoice: true,
+  });
+  assert.equal(result.status, "opened");
+  assert.equal(apiEngine.last.request.archiveVoice, undefined);
+  apiEngine.last.emit({ type: "speech", speaker: "assistant", text: "Bonjour" });
   await sessions.close("d1", result.sessionId);
   assert.equal(registry.transcript("d1", result.sessionId)?.text, "Bonjour");
   assert.equal(registry.exportTarget("d1", result.sessionId), null);

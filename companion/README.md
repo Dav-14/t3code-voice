@@ -491,13 +491,14 @@ Set `T3VOICE_REVIEW_QUEUE` to an absolute, private queue directory and
 `CODEX_HOME` to an absolute persistent directory. Enable this only for a
 server whose archive routes authorize **both speakers**. A Codex call with
 a resolved Brain route gets a dedicated persisted thread. Previews and
-unrouted calls stay ephemeral. API fallback keeps its legacy export.
+unrouted calls stay ephemeral. API fallback keeps phone history only. The sidecar disables
+manual export and the assistant-only delivery queue.
 
 After the final voice event the sidecar atomically links a JSON ticket with
 `id`, `cwd` and `file` relative to the Codex sessions directory. The authorized
 worker verifies the thread, runs the Agents conversation-learning hook and
 publishes only filtered final speech. Remove a ticket after confirmed delivery.
-The ticket replaces the automatic assistant-only export for that call.
+Only the review worker publishes sidecar calls.
 The sidecar holds no publishing credential. Keep the queue, unfiltered rollouts
 and private review files outside Git. These files have independent retention.
 If queueing fails, check volume space and permissions before recovering the
