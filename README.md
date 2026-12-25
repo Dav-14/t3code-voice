@@ -1,107 +1,80 @@
 # T3 Voice
 
-**Drive your coding agents by voice, hands-free, with the iPhone locked in your pocket.**
+Talk to your [T3 Code](https://github.com/pingdotgg/t3code) agents from your iPhone.
+Ask which tasks need you, send a follow-up to Claude or Codex, and hear when a task
+finishes while your phone stays locked. The app and assistant speak French.
 
-T3 Voice is an **unofficial**, community-made voice companion for
-[T3 Code](https://github.com/pingdotgg/t3code), the app that runs coding agents (Claude, Codex) on your own server. You put your
-AirPods in, press the Action Button, and talk:
+[Get started](#get-started) · [iPhone guide](ios/README.md) · [Companion setup](companion/README.md) · [Voice history](ios/README.md#voice-history)
 
-> "What is running?"
-> "Start Claude on my-shop to fix the checkout tests."
-> "Tell it to add a test for the empty cart."
-> "Follow that task."
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/preview/iphone.png">
+  <img src="docs/preview/iphone.gif" width="100%" alt="Three iPhone mockups showing QR pairing, Écho speaking above the task list, and a voice preview with its own speaker button.">
+</picture>
 
-While you walk, cook or drive, the assistant tells you out loud when a task you follow
-finishes, fails, or waits for you. You never open T3 and never look at a screen.
+**Interactive mockup** · Open [the HTML file](docs/preview/index.html), select **Download raw file** on GitHub, then open the download in a browser.
+Use **Accueil**, **Réglages** and **Connexion** to explore the three screens.
+The demo runs offline with sample data and simulated motion. It plays no audio.
+[Still image](docs/preview/iphone.png) · [Original project demo](https://github.com/user-attachments/assets/d106c9c4-7c14-4b84-953e-bb87429b6266)
 
-https://github.com/user-attachments/assets/d106c9c4-7c14-4b84-953e-bb87429b6266
+## Try a conversation
 
-> **Status: early MVP, French only.** It works end to end on the author's own T3 server. The assistant speaks French today, and the app UI is in French. English is
-> the most wanted contribution: see [Contributing](#contributing).
+Tap the circle, authenticate and wait for the start sound. You can also start
+from Siri, the Action Button or Control Center.
 
-## What it does today
+> « Quelles tâches attendent ma réponse ? »<br>
+> « Demande à Codex d’ajouter un test pour le panier vide. »<br>
+> « Préviens-moi quand cette tâche est terminée. »
 
-- **Tap the voice circle** to connect. Its waveform responds to WebRTC audio levels.
-  Open the gear to preview a Codex voice and change reply length, style, reasoning model and effort
-  for the next conversation on this device.
-- **Read the assistant’s replies** in live captions or open the [voice history](ios/README.md#voice-history).
-  The companion stores assistant text for up to 30 days, limited to 100 sessions per pairing.
-  [Choose skills and a private Brain](companion/deploy/README.md) independently.
-  Enabling a Brain archives new assistant replies automatically outside Git and
-  lets a separate importer create raw references.
-- **Install on an iPhone** from an [unsigned device build](ios/ci/README.md) using
-  [SideStore](ios/README.md#install-a-native-build-with-sidestore).
-- **Start a conversation** with the Action Button, Siri, Control Center or the app.
-  Face ID is checked on every start.
-- **Keep talking with the screen locked**, with AirPods or the built-in mic. A Live
-  Activity shows that the mic is on.
-- **Ask about your server**: what runs now, what finished today, your projects, the
-  details of a task.
-- **Start and steer tasks**: start Claude or Codex on a project, send a follow-up, stop a
-  task after a spoken "yes".
-- **Hear announcements** when a followed task finishes or fails, with a 2–3 sentence summary.
-- **Control the cost**: mute, an automatic stop after a silence, and a daily budget.
-  Voice runs on your ChatGPT plan (Codex) or on the OpenAI API (GPT-Live) when the plan's
-  quota runs low.
+The companion asks for spoken confirmation before sensitive actions.
+While a session is open, it announces updates to tasks you follow.
 
-On the roadmap: answer agent questions and permission requests by voice ([#23](https://github.com/thomaseude/t3code-voice/issues/23)), push
-notifications when no conversation is open ([#25](https://github.com/thomaseude/t3code-voice/issues/25)), and automatic resume after a phone call
-or a network drop ([#26](https://github.com/thomaseude/t3code-voice/issues/26)). The full spec is issue [#15](https://github.com/thomaseude/t3code-voice/issues/15).
-
-## How it works
-
-```mermaid
-flowchart LR
-    phone["iPhone<br/>T3 Voice app"]
-    companion["t3-voice companion<br/>(Node, next to T3)"]
-    t3["T3 Code server"]
-    openai["OpenAI realtime voice<br/>(Codex plan or API)"]
-
-    phone -- "HTTPS control<br/>(device token)" --> companion
-    phone -- "WebRTC audio" --> openai
-    companion -- "WebSocket, loopback only" --> t3
-    companion -- "session setup and tools" --> openai
-```
-
-- **The iPhone app** ([`ios/`](ios/), Swift/SwiftUI, iOS 18+) exchanges audio, session events,
-  preferences and history. It has no access to T3 and holds no API key.
-- **The companion** ([`companion/`](companion/), TypeScript on Node 22.18+) runs on the
-  same machine as T3 and talks to it on loopback. It opens the voice sessions, and the voice
-  model acts on T3 through the companion's tools: list, start, follow, stop.
-- **Security is closed by default.** You pair the iPhone with a one-time QR code. The
-  companion rejects every request without a device token, rate-limits every route, and
-  refuses to start against a T3 version it was not tested with. Logs carry no audio, no
-  transcripts and no code.
+The circle reacts to the louder of two audio tracks, your microphone and the
+assistant. Its nine bars show recent audio levels over time. A louder syllable
+makes a taller bar. The bars do not represent pitch or frequency bands.
 
 ## Get started
 
-You need a T3 Code server, Node 22.18 or later on that server, a public HTTPS address for
-the companion (a Cloudflare Tunnel works), a Mac with Xcode, and an iPhone on iOS 18 or
-later. A free Apple developer account is enough.
+1. **Set up the [companion](companion/README.md)** alongside T3 Code with Node.js
+   22.18 or later. Connect it to T3, configure a [voice engine](companion/README.md#voice-engines)
+   and make the companion reachable from the iPhone over HTTPS.
+2. **Install the app on iOS 18 or later.** [Build with Xcode](ios/README.md)
+   or sign an [unsigned iPhone build](ios/ci/README.md) with
+   [SideStore](ios/README.md#install-a-native-build-with-sidestore).
+3. **Pair your phone.** Run `t3-voice pair` on the companion and scan the
+   single-use QR code within five minutes. Keep the code private.
 
-1. **Companion**: install it, pair it with T3, run it as a service and publish it over
-   HTTPS. Follow [`companion/README.md`](companion/README.md).
-2. **iPhone app**: build it with Xcode and XcodeGen. Follow [`ios/README.md`](ios/README.md).
-3. **Pair**: run `t3-voice pair` on the server and scan the QR code with the app.
+## Make it yours
 
-The app is not on the App Store or TestFlight yet, so you build it yourself.
+Open **Réglages vocaux** from the gear on the home screen.
+
+- **Name your assistant.** Saving a name updates the title. The assistant uses
+  that name from the next conversation.
+- **Try a voice.** Choose **Écouter la voix** and tap the speaker before or
+  during playback. Previews use Codex quota and stay out of voice history.
+  The preview and live call have separate speaker controls.
+- **Choose how it responds.** Set reply length and personal instructions.
+  The model and reasoning effort apply to the Codex thread that handles
+  delegated requests. Voice selection controls how the assistant sounds.
+
+## Where your data goes
+
+The iPhone exchanges audio with the voice engine over WebRTC. The companion
+handles pairing, session setup and T3 tools. T3 credentials and voice provider
+keys stay on the server.
+
+**Historique vocal** shows the text the engine supplied for assistant replies.
+The companion keeps up to 100 sessions per pairing for 30 days. It does not
+include recordings or your turns in that history. Replies can quote you.
+
+[Skills and Brain](companion/deploy/README.md) are optional and configured
+separately. Selecting a Brain automatically archives new assistant replies
+outside Git. A separate importer can add references under `conversations/raw/`.
+Deleting a history entry leaves the archive intact.
 
 ## Contributing
 
-Help is welcome, and the code is built to be easy to enter: a hexagonal architecture, fast
-unit tests with fakes, and one issue per feature with its acceptance criteria.
+See the [contribution guide](CONTRIBUTING.md), [original specification](https://github.com/thomaseude/t3code-voice/issues/15)
+and [discussions](https://github.com/thomaseude/t3code-voice/discussions).
+Translations of the app and assistant are welcome.
 
-- Start with [`CONTRIBUTING.md`](CONTRIBUTING.md).
-- Pick an issue labelled
-  [`good first issue`](https://github.com/thomaseude/t3code-voice/labels/good%20first%20issue)
-  or [`help wanted`](https://github.com/thomaseude/t3code-voice/labels/help%20wanted).
-- Questions and ideas go to
-  [Discussions](https://github.com/thomaseude/t3code-voice/discussions).
-
-Most wanted: **English** (and other languages) for the assistant and the app. You do not
-need a Mac for the companion: it is plain TypeScript, tested on Linux.
-
-## License
-
-[MIT](LICENSE). T3 Voice is an unofficial project. It is not affiliated with, or endorsed
-by, T3 Tools, Inc. or the T3 Code team.
+[MIT](LICENSE) · Unofficial community project, independent of T3 Tools, Inc. and the T3 Code team.
