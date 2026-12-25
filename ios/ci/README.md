@@ -3,7 +3,8 @@
 ## Download a candidate
 
 Pushes changing iOS files or the workflow on `feat/voice-settings` also produce
-a test artifact. Select that branch run under **Actions → iOS**.
+a test artifact on a macOS 26 Intel runner. The device build still targets arm64.
+Select that branch run under **Actions → iOS**.
 
 Once the workflow is on the default branch, sign in to GitHub and select
 **Actions → iOS → Run workflow** on the revision to test. Check the commit
