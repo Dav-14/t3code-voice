@@ -1,7 +1,7 @@
 // VoiceEngine adapter for Codex's realtime voice, on the ChatGPT login of the user the
 // companion runs as: its minutes draw from the plan's quota, not from the API key (#56).
 //
-// Each session runs its own `codex app-server`. The adapter starts an ephemeral Codex
+// Each session runs its own `codex app-server`. The adapter starts a dedicated Codex
 // thread: no shell, read-only sandbox, and the companion's tools as Codex dynamic tools. It
 // then starts a realtime session on that thread over WebRTC with the iPhone's SDP offer.
 // The voice model can only hand requests to the Codex thread; the thread calls the
@@ -24,11 +24,15 @@ import {
   withTimeout,
 } from "./codexRpc.ts";
 
+import type { VoiceReview } from "./voiceReview.ts";
+
 export interface CodexLiveEngineOptions extends CodexAppServerOptions {
   /** The Codex model of the thread, e.g. "gpt-6.1-terra". */
   threadModel: string;
   /** The thread's reasoning effort, e.g. "low". */
   threadReasoningEffort: string;
+  review?: VoiceReview;
+  reviewFailed?: () => void;
 }
 
 /** OpenAI may take this long to answer the offer (spec #15, `POST /sessions`). */
@@ -131,11 +135,12 @@ export class CodexLiveEngine implements VoiceEngine {
       throw new VoiceEngineError(`Codex cannot be used: ${message}.`);
     }
     try {
+      const review = request.archiveVoice && !request.preview ? this.options.review : undefined;
       const started = await withTimeout(
         this.options.clock,
         ANSWER_TIMEOUT_MS,
         rpc.request("thread/start", {
-          ephemeral: true,
+          ephemeral: !review,
           sandbox: "read-only",
           approvalPolicy: "never",
           model: request.codexModel ?? this.options.threadModel,
@@ -163,6 +168,8 @@ export class CodexLiveEngine implements VoiceEngine {
         threadId,
         onEvent,
         preview: request.preview,
+        review,
+        initialThread: started.thread,
       });
       await session.start(request);
       return session;
@@ -176,6 +183,7 @@ export class CodexLiveEngine implements VoiceEngine {
 
 interface CodexLiveSessionOptions extends CodexLiveEngineOptions {
   preview?: boolean;
+  initialThread: WireJson;
   rpc: CodexRpc;
   threadId: string;
   onEvent: (event: VoiceEvent) => void;
@@ -183,6 +191,7 @@ interface CodexLiveSessionOptions extends CodexLiveEngineOptions {
 
 class CodexLiveSession implements VoiceSession {
   sdpAnswer = "";
+  readonly archivesConversation: boolean;
   private readonly options: CodexLiveSessionOptions;
   private readonly rpc: CodexRpc;
   private readonly threadId: string;
@@ -193,11 +202,17 @@ class CodexLiveSession implements VoiceSession {
   private resolveSdp: (sdp: string) => void = () => {};
   private rejectSdp: (error: Error) => void = () => {};
   private ended = false;
+  private resolveCompleted: () => void = () => {};
+  private completed = new Promise<void>((resolve) => {
+    this.resolveCompleted = resolve;
+  });
+  private stopping?: Promise<void>;
   /** Whether openSession returned this session: only then does the core hear it closed. */
   private opened = false;
 
   constructor(options: CodexLiveSessionOptions) {
     this.options = options;
+    this.archivesConversation = !!options.review;
     this.rpc = options.rpc;
     this.threadId = options.threadId;
     this.rpc.onNotification((method, params) => this.receive(method, params));
@@ -217,6 +232,7 @@ class CodexLiveSession implements VoiceSession {
       version: "v3",
       ...(request.codexVoice ? { voice: request.codexVoice } : {}),
       clientManagedHandoffs: true,
+      ...(this.options.review && { flushTranscriptTailOnSessionEnd: true }),
       includeStartupContext: false,
       // Replaces Codex's own voice prompt (a coding companion) with ours.
       prompt: request.instructions,
@@ -257,23 +273,59 @@ class CodexLiveSession implements VoiceSession {
     reply({ success: true, contentItems: [{ type: "inputText", text: JSON.stringify(result) }] });
   }
 
-  async close(): Promise<void> {
-    if (this.ended) return;
+  close(): Promise<void> {
+    if (this.ended) return this.completed;
+    this.stopping ??= this.stop();
+    return this.stopping;
+  }
+
+  private async stop() {
+    // The stop acknowledgement can arrive before the last transcript segment.
+    const stop = this.rpc.request("thread/realtime/stop", { threadId: this.threadId });
     await withTimeout(
       this.options.clock,
       ANSWER_TIMEOUT_MS,
-      this.rpc.request("thread/realtime/stop", { threadId: this.threadId }),
+      this.options.review ? Promise.race([stop.then(() => this.completed), this.completed]) : stop,
       "codex did not stop the session in time",
     ).catch(() => {});
     this.end("closed");
+    await this.completed;
   }
 
   private end(reason: "closed" | "failed") {
     if (this.ended) return;
     this.ended = true;
     this.rejectSdp(new Error("the codex app-server stopped"));
-    this.rpc.close();
+    if (this.opened && this.options.review) {
+      void this.finishReview(this.options.review)
+        .catch(() => this.options.reviewFailed?.())
+        .finally(() => {
+          this.rpc.close();
+          this.resolveCompleted();
+        });
+    } else {
+      this.rpc.close();
+      this.resolveCompleted();
+    }
     if (this.opened) this.options.onEvent({ type: "closed", reason });
+  }
+
+  private async finishReview(review: VoiceReview) {
+    const read = await withTimeout(
+      this.options.clock,
+      ANSWER_TIMEOUT_MS,
+      this.rpc.request("thread/read", { threadId: this.threadId, includeTurns: false }),
+      "could not read voice thread",
+    ).catch(() => null);
+    const thread = read?.thread ?? this.options.initialThread;
+    if (
+      thread.id !== this.threadId ||
+      typeof thread.path !== "string" ||
+      typeof thread.cwd !== "string"
+    ) {
+      throw new Error("Missing voice thread metadata.");
+    }
+    await review({ id: this.threadId, path: thread.path, cwd: thread.cwd });
   }
 
   private answerRequest(method: string, params: WireJson, reply: (result: WireJson) => void) {

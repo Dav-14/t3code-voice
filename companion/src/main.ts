@@ -8,6 +8,7 @@ import { startCodexAppServer } from "./adapters/codex-live/appServer.ts";
 import { CodexLiveEngine } from "./adapters/codex-live/codexLiveEngine.ts";
 import { CodexPlanQuota } from "./adapters/codex-live/codexPlanQuota.ts";
 import { DEFAULT_CODEX_VERSIONS } from "./adapters/codex-live/compatibility.ts";
+import { voiceReviewQueue } from "./adapters/codex-live/voiceReview.ts";
 import { defaultConfigDir, FileConfigStore } from "./adapters/config/fileConfigStore.ts";
 import { RepositoryCatalog, sidecarPolicy } from "./adapters/config/repositoryCatalog.ts";
 import { OpaqueTokenAuth } from "./adapters/device-auth/opaqueTokenAuth.ts";
@@ -70,6 +71,14 @@ process.exitCode = await runCli(process.argv.slice(2), {
     return {
       engine: new CodexLiveEngine({
         ...appServer,
+        ...(repositories.managedByServer &&
+          process.env.T3VOICE_REVIEW_QUEUE && {
+            review: voiceReviewQueue(
+              process.env.T3VOICE_REVIEW_QUEUE,
+              process.env.CODEX_HOME ?? "",
+            ),
+            reviewFailed: () => console.error("t3-voice: could not queue private voice review."),
+          }),
         threadModel: model,
         threadReasoningEffort: reasoningEffort,
       }),

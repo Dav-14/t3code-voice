@@ -388,7 +388,11 @@ export class VoiceSessionManager implements VoiceSessions {
         chosen = {
           engine: plan.engine,
           engineSession: await plan.engine.openSession(
-            { ...voiceRequest, skillsDirectory: request.skillsDirectory },
+            {
+              ...voiceRequest,
+              skillsDirectory: request.skillsDirectory,
+              ...(request.exportTarget && { archiveVoice: true }),
+            },
             onEvent,
           ),
         };
@@ -422,7 +426,7 @@ export class VoiceSessionManager implements VoiceSessions {
     const id = randomSecret(16);
     const openedAt = this.options.clock.now();
     const opened: ActiveSession = {
-      exportTarget: request.exportTarget,
+      exportTarget: engineSession.archivesConversation ? undefined : request.exportTarget,
       transcript: "",
       separateReply: false,
       truncated: false,

@@ -79,8 +79,10 @@ keys stay on the server.
 The companion keeps up to 100 sessions per pairing for 30 days. It does not
 include recordings or your turns in that history. Replies can quote you.
 
-With Brain archival enabled, full replies stay outside Git. Only references
-go into `conversations/raw/`. Deleting a history entry leaves the archive intact.
+With the optional [sidecar review queue](companion/README.md#sidecar-mode),
+an authorized server worker can publish both speakers' filtered words as one
+private Brain note per Codex call in `conversations/raw/`. The legacy exporter
+saves assistant replies externally. Deleting phone history leaves archives intact.
 
 ## Contributing
 

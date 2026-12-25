@@ -12,6 +12,8 @@ export interface VoiceTool {
 export interface VoiceSessionRequest {
   /** Voice preview. Refuse tools and suppress automatic answers. */
   preview?: boolean;
+  /** Approved server-side archive route for this call. */
+  archiveVoice?: boolean;
   /** Local reviewed skills for the Codex thread. Never sent to a different engine. */
   skillsDirectory?: string;
   codexModel?: string;
@@ -33,7 +35,7 @@ export type VoiceEvent =
   /**
    * Someone is speaking now. The engine has no "done speaking" event: a silence is the
    * absence of these events for a while. For the user, `text` is the next piece of the
-   * transcript: the core checks a spoken "oui" with it. It stays in memory, never in a log.
+   * transcript: the core checks a spoken "oui" with it. The core never logs it.
    */
   | { type: "speech"; speaker: "user"; text: string }
   | { type: "speech"; speaker: "assistant"; text?: string }
@@ -41,6 +43,8 @@ export type VoiceEvent =
   | { type: "closed"; reason: "closed" | "failed" };
 
 export interface VoiceSession {
+  /** The dedicated Codex thread owns export of both speakers. */
+  readonly archivesConversation?: boolean;
   /** The SDP answer the iPhone applies to its peer connection. */
   readonly sdpAnswer: string;
   /** Says `text` to the user now, outside of any tool call. */

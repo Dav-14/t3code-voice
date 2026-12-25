@@ -324,3 +324,21 @@ test("the selected local skills path reaches only Codex", async () => {
   assert.equal((await sessions.open("d1", request)).status, "opened");
   assert.ok(!JSON.stringify(apiEngine.last.request).includes(request.skillsDirectory));
 });
+
+test("the Codex archive replaces the automatic assistant-only export and keeps phone history", async () => {
+  const { sessions, planEngine, registry } = setup();
+  const open = planEngine.openSession.bind(planEngine);
+  planEngine.openSession = async (request, onEvent) =>
+    Object.assign(await open(request, onEvent), { archivesConversation: true });
+  const result = await sessions.open("d1", {
+    sdpOffer: "offer",
+    timeZone: null,
+    exportTarget: { name: "org/brain", key: "test" },
+  });
+  assert.equal(result.status, "opened");
+  assert.equal(planEngine.last.request.archiveVoice, true);
+  planEngine.last.emit({ type: "speech", speaker: "assistant", text: "Bonjour" });
+  await sessions.close("d1", result.sessionId);
+  assert.equal(registry.transcript("d1", result.sessionId)?.text, "Bonjour");
+  assert.equal(registry.exportTarget("d1", result.sessionId), null);
+});

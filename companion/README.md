@@ -138,8 +138,8 @@ Routes:
 - `DELETE /sessions/:id` ends the device's session: `204`, or `404` when the device has no
   session with this id.
 
-The companion saves only the assistant transcript fragments the engine sends, when
-the session closes. No audio or user transcript stream is stored. An assistant
+Phone history stores only assistant text when the session closes. The optional
+[sidecar review queue](#sidecar-mode) separately persists both speakers in Codex. An assistant
 read-back may repeat personal information. The text may be partial after an
 interruption and is lost if the companion crashes before closing the session.
 It keeps at most 32,768 UTF-16 code units per session and marks longer replies
@@ -291,7 +291,7 @@ session stays on it until it ends:
   minutes draw from the plan's quota, which the coding agents also use. The companion
   starts one `codex app-server` per session, in a private temporary folder with only
   the selected skill documents, if any. The voice model
-  hands each request to an ephemeral Codex thread: read-only sandbox, no shell, approval
+  hands each request to a dedicated Codex thread: read-only sandbox, no shell, approval
   policy `never`, and the companion's tools as dynamic tools. The thread's final answer is
   spoken when its turn completes. A tool action takes 4 to 8 s with the default model.
 - **GPT-Live** (`gpt-live-1`), with the OpenAI key in `openai.env`, at $0.05 per minute.
@@ -474,6 +474,24 @@ device ID from `t3-voice devices list` to a name in `T3VOICE_BRAIN_REPOS` or
 an empty string to disable. Restart the service after changing the map. This
 does not move pending deliveries. Removing a key restores the stored choice.
 An invalid policy prevents startup. Keep the map out of public configuration.
+
+#### Private call review
+
+Set `T3VOICE_REVIEW_QUEUE` to an absolute, private queue directory and
+`CODEX_HOME` to an absolute persistent directory. Enable this only for a
+server whose archive routes authorize **both speakers**. A Codex call with
+a resolved Brain route gets a dedicated persisted thread. Previews and
+unrouted calls stay ephemeral. API fallback keeps its legacy export.
+
+After the final voice event the sidecar atomically links a JSON ticket with
+`id`, `cwd` and `file` relative to the Codex sessions directory. The authorized
+worker verifies the thread, runs the Agents conversation-learning hook and
+publishes only filtered final speech. Remove a ticket after confirmed delivery.
+The ticket replaces the automatic assistant-only export for that call.
+The sidecar holds no publishing credential. Keep the queue, unfiltered rollouts
+and private review files outside Git. These files have independent retention.
+If queueing fails, check volume space and permissions before recovering the
+dedicated thread. A crash before ticket creation requires manual recovery.
 
 ### Device repositories (legacy clients outside sidecar mode)
 
