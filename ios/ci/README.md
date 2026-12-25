@@ -15,6 +15,7 @@ the **SideStore** artifact within seven days. Extract the outer ZIP and run
 on a test iPhone. The manual run uses version 0.1.0 on a branch and never
 publishes. The catalog links work only after a corresponding release.
 
+CI checks the SHA-256 of XcodeGen 2.49.1 before running it.
 Build checks both arm64 executables, device metadata and the embedded widget.
 The simulator runs XCTest separately. Distribution tests exercise synthetic
 archives and a simulated GitHub release. On Linux, run

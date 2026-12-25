@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: command -v xcodegen || brew install xcodegen
+      - run: ios/ci/xcodegen.sh
       - name: Build and verify unsigned iPhone IPA
         env:
           TAG: ${{ startsWith(github.ref, 'refs/tags/ios-v') && github.ref_name || 'ios-v0.1.0' }}
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: command -v xcodegen || brew install xcodegen
+      - run: ios/ci/xcodegen.sh
       - run: ios/ci/simulator.sh
 
   distribution-tests:
