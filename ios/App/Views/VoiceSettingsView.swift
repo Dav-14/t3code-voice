@@ -57,6 +57,23 @@ struct VoiceSettingsView: View {
         if let response = model.response {
             Form {
                 Section {
+                    TextField("T3 Voice", text: Binding(
+                        get: { model.draft.assistantName ?? "" },
+                        set: { model.draft.assistantName = $0 }
+                    ))
+                    .accessibilityLabel("Nom de l’assistant")
+                    .autocorrectionDisabled()
+                    .disabled(model.isSaving)
+                } header: {
+                    Text("Nom de l’assistant")
+                } footer: {
+                    if model.draft.validName {
+                        Text("Il se présentera sous ce nom dès la prochaine conversation. Laisse vide pour revenir à T3 Voice.")
+                    } else {
+                        Text("Commence par une lettre ou un chiffre. 32 caractères maximum, sans emoji.").foregroundStyle(.red)
+                    }
+                }
+                Section {
                     Picker("Voix Codex", selection: $model.draft.codexVoice) {
                         Text("Par défaut").tag("")
                         if !model.draft.codexVoice.isEmpty && !response.voices.contains(model.draft.codexVoice) {
@@ -175,8 +192,8 @@ struct VoiceSettingsView: View {
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 Text("\(model.draft.instructions.utf16.count) / \(VoiceSettings.instructionLimit)")
-                    .foregroundStyle(model.draft.isValid ? Color.secondary : Color.red)
-                if !model.draft.isValid {
+                    .foregroundStyle(model.draft.instructions.utf16.count <= VoiceSettings.instructionLimit ? Color.secondary : Color.red)
+                if model.draft.instructions.utf16.count > VoiceSettings.instructionLimit {
                     Text("Raccourcis les instructions pour enregistrer.").foregroundStyle(.red)
                 }
                 Text("Le compagnon transmet ces instructions au modèle vocal. N’y mets aucun secret. Les confirmations obligatoires restent en place.")

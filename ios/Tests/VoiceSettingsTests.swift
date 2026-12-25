@@ -23,6 +23,9 @@ final class VoiceSettingsTests: XCTestCase {
         XCTAssertEqual(model.draft.codexReasoningEffort, "medium")
         model.draft.codexReasoningEffort = "high"
         model.draft.codexVoice = "sample"
+        model.draft.assistantName = "A" + String(repeating: "b", count: 32)
+        XCTAssertFalse(model.canSave)
+        model.draft.assistantName = "Écho"
         model.draft.instructions = "Une phrase."
         let saved = await model.save()
         XCTAssertTrue(saved)
@@ -32,7 +35,7 @@ final class VoiceSettingsTests: XCTestCase {
         XCTAssertEqual(request.url?.path, "/voice-settings")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer next")
         XCTAssertEqual(transport.jsonBody(of: request), [
-            "verbosity":"minimal", "instructions":"Une phrase.", "codexVoice":"sample",
+            "assistantName":"Écho", "verbosity":"minimal", "instructions":"Une phrase.", "codexVoice":"sample",
             "codexModel":"other", "codexReasoningEffort":"high"
         ])
         model.reset()

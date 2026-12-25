@@ -11,6 +11,7 @@ struct ActivityView: View {
             ScrollView {
                 VStack(spacing: 24) {
                     VoiceOrb()
+                    VoiceControls()
                     AssistantTranscript()
                     content
                 }
@@ -24,9 +25,8 @@ struct ActivityView: View {
                 )
                 .ignoresSafeArea()
             }
-            .navigationTitle("T3 Voice")
+            .navigationTitle(model.assistantName)
             .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .bottom, spacing: 0) { VoiceControls() }
             .refreshable { await model.refreshActivity() }
             .task { await model.refreshActivity() }
             .toolbar {
@@ -206,7 +206,7 @@ private struct AssistantTranscript: View {
             } label: {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack {
-                        Label("Réponses de T3", systemImage: "captions.bubble")
+                        Label("Réponses vocales", systemImage: "captions.bubble")
                             .font(.subheadline.bold())
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption.bold())
@@ -231,7 +231,7 @@ private struct AssistantTranscript: View {
                             .padding()
                     }
                     .defaultScrollAnchor(.bottom, for: .initialOffset)
-                    .navigationTitle("Réponses de T3")
+                    .navigationTitle("Réponses vocales")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
@@ -265,17 +265,7 @@ private struct VoiceControls: View {
     var body: some View {
         switch session.state {
         case .connecting, .live:
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    sessionLabel.fixedSize()
-                    Spacer()
-                    controls
-                }
-                VStack(spacing: 8) { sessionLabel; controls }
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
-            .background(.bar)
+            controls
         default:
             EmptyView()
         }
@@ -283,20 +273,14 @@ private struct VoiceControls: View {
 
     private var muted: Bool { session.state == .live(muted: true) }
 
-    private var sessionLabel: some View {
-        Label(session.state.label ?? "", systemImage: muted ? "mic.slash.fill" : "mic.fill")
-            .font(.headline)
-            .foregroundStyle(muted ? Color.secondary : Color.cyan)
-    }
-
     private var controls: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 18) {
             if session.state.isLive {
                 Button {
                     Task { await session.toggleMute() }
                 } label: {
                     Label(muted ? "Activer le micro" : "Couper le micro", systemImage: muted ? "mic.slash.fill" : "mic.fill")
-                        .frame(width: 48, height: 48)
+                        .frame(width: 54, height: 54)
                         .contentShape(Circle())
                 }
                 .background(.quaternary, in: Circle())
@@ -304,7 +288,7 @@ private struct VoiceControls: View {
                     session.toggleSpeaker()
                 } label: {
                     Label("Haut-parleur", systemImage: session.speaker ? "speaker.wave.3.fill" : "speaker.fill")
-                        .frame(width: 48, height: 48)
+                        .frame(width: 54, height: 54)
                         .contentShape(Circle())
                 }
                 .foregroundStyle(session.speaker ? Color.white : Color.primary)
@@ -315,7 +299,7 @@ private struct VoiceControls: View {
                 Task { await session.end() }
             } label: {
                 Label("Fin", systemImage: "phone.down.fill")
-                    .frame(width: 58, height: 48)
+                    .frame(width: 74, height: 54)
                     .contentShape(Capsule())
             }
             .foregroundStyle(.white)

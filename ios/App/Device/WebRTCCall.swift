@@ -16,7 +16,8 @@ final class WebRTCCall: NSObject, VoiceCall {
     private var dataChannel: RTCDataChannel?
     private var microphone: RTCAudioTrack?
     private var meter: CADisplayLink?
-    private var readingLevels = false
+    private var audioMeter = AudioMeter()
+    private var pendingSample: TimeInterval?
     private var routeObserver: NSObjectProtocol?
     private var muteObserver: NSObjectProtocol?
     /// WebRTC keeps only a weak reference to its delegate.
@@ -64,7 +65,7 @@ final class WebRTCCall: NSObject, VoiceCall {
             try await peer.setRemote(RTCSessionDescription(type: .answer, sdp: answer))
             guard !hungUp, previewFactory == nil else { return }
             let meter = CADisplayLink(target: self, selector: #selector(sampleLevels(_:)))
-            meter.preferredFrameRateRange = CAFrameRateRange(minimum: 5, maximum: 10, preferred: 10)
+            meter.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 20, preferred: 20)
             meter.add(to: .main, forMode: .common)
             self.meter = meter
         } catch {
@@ -74,24 +75,30 @@ final class WebRTCCall: NSObject, VoiceCall {
 
     /// Sample the existing WebRTC tracks while the UI is visible. No second capture session.
     @objc private func sampleLevels(_ link: CADisplayLink) {
-        guard UIApplication.shared.applicationState == .active, !readingLevels, let peer else { return }
-        readingLevels = true
+        guard UIApplication.shared.applicationState == .active, let peer else { return }
+        let requestedAt = CACurrentMediaTime()
+        if let pendingSample {
+            guard requestedAt - pendingSample >= AudioMeter.staleAfter else { return }
+            observer?.report(.audioLevels(local: 0, remote: 0))
+            audioMeter = AudioMeter()
+        }
+        pendingSample = requestedAt
         peer.statistics { [weak self] report in
-            var local = 0.0, remote = 0.0
-            for stat in report.statistics.values {
-                guard stat.type == "media-source" || stat.type == "inbound-rtp",
-                      let level = stat.values["audioLevel"] as? NSNumber else { continue }
-                if stat.type == "media-source" {
-                    local = max(local, level.doubleValue)
-                } else {
-                    remote = max(remote, level.doubleValue)
-                }
+            let samples = report.statistics.compactMap { id, stat in
+                AudioMeter.Sample(id: id, type: stat.type, timestamp: stat.timestamp_us, values: stat.values)
             }
-            Task { @MainActor [weak self, local, remote] in
-                guard let self, !self.hungUp else { return }
-                self.readingLevels = false
-                let input = self.microphone?.isEnabled == true ? local : 0
-                self.observer?.report(.audioLevels(local: input, remote: remote))
+            Task { @MainActor [weak self] in
+                guard let self, !self.hungUp, self.pendingSample == requestedAt else { return }
+                self.pendingSample = nil
+                let now = CACurrentMediaTime()
+                guard now - requestedAt < AudioMeter.staleAfter, UIApplication.shared.applicationState == .active else {
+                    self.audioMeter = AudioMeter()
+                    self.observer?.report(.audioLevels(local: 0, remote: 0))
+                    return
+                }
+                let levels = self.audioMeter.update(samples, at: now)
+                let input = self.microphone?.isEnabled == true ? levels.local : 0
+                self.observer?.report(.audioLevels(local: input, remote: levels.remote))
             }
         }
     }
@@ -155,6 +162,8 @@ final class WebRTCCall: NSObject, VoiceCall {
     private func release() {
         meter?.invalidate()
         meter = nil
+        pendingSample = nil
+        audioMeter = AudioMeter()
         for token in [routeObserver, muteObserver].compactMap({ $0 }) {
             NotificationCenter.default.removeObserver(token)
         }

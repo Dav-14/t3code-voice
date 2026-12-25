@@ -219,8 +219,15 @@ final class VoiceSessionControllerTests: XCTestCase {
         await call.emit(.sessionStarted)
         await call.emit(.audioLevels(local: 0.6, remote: 0.2))
         XCTAssertEqual(controller.audioLevel, 0.6)
+        XCTAssertEqual(controller.waveform.speaker, .microphone)
+        await call.emit(.audioLevels(local: 0.03, remote: 0))
+        XCTAssertGreaterThan(controller.waveform.bars[7], controller.waveform.bars[8])
         await call.emit(.audioLevels(local: 0.1, remote: 0.7))
         XCTAssertEqual(controller.audioLevel, 0.7)
+        XCTAssertEqual(controller.waveform.speaker, .assistant)
+        XCTAssertEqual(controller.waveform.bars[7], 0)
+        for _ in 0..<9 { await call.emit(.audioLevels(local: 0, remote: 0)) }
+        XCTAssertEqual(controller.waveform, VoiceWaveform())
 
         await controller.end()
         XCTAssertEqual(controller.audioLevel, 0)

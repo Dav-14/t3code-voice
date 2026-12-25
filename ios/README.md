@@ -6,9 +6,23 @@ conversations behind Face ID. See the spec in issue #15.
 Swift / SwiftUI, iOS 18 or later. Build it on a Mac with Xcode and
 [XcodeGen](https://github.com/yonaskolb/XcodeGen): see "iOS app" in `AGENTS.md`.
 
+## Pair this iPhone
+
+Run `t3-voice pair` on the companion and display its single-use QR code privately.
+On the first screen, edit the phone name if needed, then frame the code within
+five minutes. The camera pauses while you edit the name or read the help.
+If camera access was denied, open Settings from the scanner and allow access.
+Return to the app to scan. Generate a new code if the previous one expired.
+
 ## Voice preferences
 
-Open the gear on the paired home screen. Choose a response length and edit the style
+Tap the circle to start a conversation. The nine bars show recent levels from
+the louder audio track. The label identifies the microphone or the assistant.
+Mute, speaker and end controls scroll with the circle above the activity list.
+Reduce Motion keeps the waveform still.
+
+Open the gear and set **Nom de l’assistant** to change the title on save and
+the spoken identity on the next call. Clear it to restore T3 Voice. Choose a response length and edit the style
 instructions (up to 1,200 UTF-16 code units). Tap **Enregistrer**. Reset restores the
 companion defaults in the editor and takes effect only after saving. Each pairing has its
 own preferences, including when you start the next session from Siri. A running session

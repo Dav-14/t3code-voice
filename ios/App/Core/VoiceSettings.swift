@@ -11,10 +11,17 @@ struct VoiceSettings: Codable, Equatable {
     var codexVoice: String = ""
     var codexModel: String
     var codexReasoningEffort: String
+    var assistantName: String?
+
+    var validName: Bool {
+        guard let name = assistantName, !name.isEmpty else { return true }
+        return name.utf16.count <= 32 &&
+            name.range(of: #"^[\p{L}\p{N}][\p{L}\p{M}\p{N} ’'._-]*\z"#, options: .regularExpression) != nil
+    }
 
     // The companion checks JavaScript string length, which counts UTF-16 code units.
     static let instructionLimit = 1200
-    var isValid: Bool { instructions.utf16.count <= Self.instructionLimit }
+    var isValid: Bool { validName && instructions.utf16.count <= Self.instructionLimit }
 }
 
 struct VoiceModel: Decodable, Equatable {
@@ -41,7 +48,10 @@ final class VoiceSettingsModel: ObservableObject {
     private let client: CompanionClient
     private var isLoading = false
 
-    init(client: CompanionClient) {
+    private let onNameSaved: (String?) -> Void
+
+    init(client: CompanionClient, onNameSaved: @escaping (String?) -> Void = { _ in }) {
+        self.onNameSaved = onNameSaved
         self.client = client
     }
 
@@ -96,12 +106,15 @@ final class VoiceSettingsModel: ObservableObject {
 
     func save() async -> Bool {
         guard let response, canSave else { return false }
-        let settings = draft
+        var settings = draft
+        settings.assistantName = draft.assistantName?.trimmingCharacters(in: .whitespaces)
         isSaving = true
         defer { isSaving = false }
         errorMessage = nil
         do {
             try await client.saveVoiceSettings(settings)
+            draft = settings
+            onNameSaved(settings.assistantName)
             self.response = VoiceSettingsResponse(settings: settings, defaults: response.defaults, models: response.models, voices: response.voices)
             return true
         } catch {

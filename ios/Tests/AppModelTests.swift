@@ -82,6 +82,16 @@ final class AppModelTests: XCTestCase {
 
     // MARK: Activity
 
+    func testAssistantNameIsScopedToThePairing() async {
+        let transport = FakeTransport()
+        transport.responses = [response(200, json: #"{"running":[],"finished":[],"assistantName":"Écho"}"#)]
+        let model = AppModel(store: InMemoryConnectionStore(paired), transport: transport, modelName: "iPhone")
+        await model.refreshActivity()
+        XCTAssertEqual(model.assistantName, "Écho")
+        await model.forget()
+        XCTAssertEqual(model.assistantName, "T3 Voice")
+    }
+
     func testARevokedDeviceGoesBackToPairing() async {
         let transport = FakeTransport()
         transport.responses = [response(401)]

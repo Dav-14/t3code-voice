@@ -183,7 +183,8 @@ final class VoiceSessionController: ObservableObject {
     /// The voice goes to the iPhone speaker. Off at the start of each session: an answer about
     /// the code must not play aloud in a room by surprise (decided by Thomas in #19).
     @Published private(set) var speaker = false
-    @Published private(set) var audioLevel = 0.0
+    @Published private(set) var waveform = VoiceWaveform()
+    private(set) var audioLevel = 0.0
     @Published private(set) var transcript = ""
     private var remoteLevel = 0.0
     private var transcriptStream: VoiceCallEvent.TranscriptStream?
@@ -308,8 +309,11 @@ final class VoiceSessionController: ObservableObject {
         transcript += separator + delta
     }
 
-    private func updateLevel(_ level: Double) {
-        if level != audioLevel { audioLevel = level }
+    private func updateLevel(local: Double, remote: Double) {
+        audioLevel = max(local, remote)
+        var next = waveform
+        next.append(local: local, remote: remote)
+        if waveform != next { waveform = next }
     }
 
     private func bounded(_ value: Double) -> Double {
@@ -328,7 +332,7 @@ final class VoiceSessionController: ObservableObject {
         case let .audioLevels(local, remote):
             guard case let .live(muted) = state else { return }
             remoteLevel = bounded(remote)
-            updateLevel(muted ? remoteLevel : max(bounded(local), remoteLevel))
+            updateLevel(local: muted ? 0 : bounded(local), remote: remoteLevel)
         case let .assistantText(stream, delta, eventID):
             guard state.isLive else { return }
             append(delta, from: stream, eventID: eventID)
@@ -359,7 +363,10 @@ final class VoiceSessionController: ObservableObject {
         }
         guard case let .live(current) = state, current != muted, let call else { return }
         call.setMuted(muted)
-        if muted { updateLevel(remoteLevel) }
+        if muted {
+            if waveform.speaker == .microphone { waveform = VoiceWaveform() }
+            updateLevel(local: 0, remote: remoteLevel)
+        }
         show(.live(muted: muted))
         guard let session else { return }
         try? await client.send(muted ? .mute : .unmute, in: session)
@@ -372,7 +379,8 @@ final class VoiceSessionController: ObservableObject {
         if case let .error(failure) = reason { lastFailure = failure }
         show(.ending(reason))
         remoteLevel = 0
-        updateLevel(0)
+        audioLevel = 0
+        waveform = VoiceWaveform()
         call?.hangUp()
         call = nil
         showSpeaker(false)

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct VoiceOrb: View {
+    @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var session: VoiceSessionController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -8,6 +9,8 @@ struct VoiceOrb: View {
         switch session.state {
         case .idle: "Toucher pour parler"
         case .authenticating: "Authentification…"
+        case .live where session.waveform.speaker == .assistant: "\(model.assistantName) parle"
+        case .live where session.waveform.speaker == .microphone: "Tu parles"
         default: session.state.label ?? ""
         }
     }
@@ -21,7 +24,7 @@ struct VoiceOrb: View {
                     artwork
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Parler à T3")
+                .accessibilityLabel("Parler à \(model.assistantName)")
             } else {
                 artwork
             }
@@ -38,50 +41,57 @@ struct VoiceOrb: View {
 
     private var artwork: some View {
         let muted = session.state == .live(muted: true)
-        let active = session.state == .connecting || session.state.isLive
-        let level = !reduceMotion && session.state.isLive ? min(1, sqrt(session.audioLevel) * 2) : 0
+        let wave = session.waveform
+        let level = reduceMotion ? 0 : (wave.bars.last ?? 0)
+        let accent: Color = wave.speaker == .assistant ? .purple : .cyan
         return VStack(spacing: 2) {
             ZStack {
                 Circle()
-                    .fill(.indigo.opacity(0.32))
+                    .fill(accent.opacity(0.13 + level * 0.25))
                     .blur(radius: 40)
                     .scaleEffect(0.9)
                 Circle()
                     .fill(
                         RadialGradient(
                             colors: [Color(red: 0.08, green: 0.08, blue: 0.19), .indigo.opacity(0.6)],
-                            center: .center, startRadius: 10, endRadius: 92
+                            center: .center, startRadius: 10, endRadius: 155
                         )
                     )
                     .scaleEffect(0.73)
-                Aura(animated: active && !reduceMotion, level: level)
-                waveform(level: level)
-                    .animation(reduceMotion ? nil : .linear(duration: 0.1), value: level)
+                Aura(animated: wave.speaker != .quiet && !reduceMotion, level: level)
+                waveform(accent: accent)
+                    .animation(reduceMotion ? nil : .linear(duration: 0.05), value: wave.bars)
             }
-            .frame(width: 218, height: 218)
-            .saturation(muted ? 0.15 : 1)
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: 360)
+            .saturation(muted && wave.speaker != .assistant ? 0.15 : 1)
             .accessibilityHidden(true)
             Text(label)
-                .font(.headline)
+                .font(.title3.weight(.semibold))
                 .multilineTextAlignment(.center)
         }
         .foregroundStyle(.white)
         .contentShape(Rectangle())
     }
 
-    private func waveform(level: Double) -> some View {
-        let bars: [CGFloat] = [10, 23, 39, 20, 52, 33, 15, 26, 10]
-        return HStack(spacing: 4) {
-            ForEach(bars.indices, id: \.self) { index in
-                Capsule()
-                    .frame(width: 5, height: bars[index] * (1 + CGFloat(level) * 0.65))
+    private func waveform(accent: Color) -> some View {
+        let idle: [Double] = [0.18, 0.46, 0.82, 0.38, 1, 0.64, 0.27, 0.53, 0.18]
+        let live = session.state.isLive && !reduceMotion
+        let bars = live ? session.waveform.bars : idle
+        return GeometryReader { proxy in
+            let side = proxy.size.width
+            HStack(spacing: side * 0.019) {
+                ForEach(bars.indices, id: \.self) { index in
+                    Capsule()
+                        .frame(width: side * 0.023, height: side * (0.023 + CGFloat(bars[index]) * (live ? 0.44 : 0.29)))
+                }
             }
+            .frame(width: side, height: side)
+            .shadow(color: accent.opacity(0.7), radius: 12)
         }
-        .shadow(color: .cyan.opacity(0.5), radius: 10)
     }
 }
 
-/// The contour drift shows session state. Only the call audio level drives the amplitude.
 private struct Aura: View {
     let animated: Bool
     let level: Double
@@ -100,7 +110,7 @@ private struct Aura: View {
                     for sample in 0..<120 {
                         let angle = Double(sample) * 2 * .pi / 120
                         let wave = sin(3 * angle + phase + 4 * t) + 0.5 * cos(5 * angle - phase + 6 * t)
-                        let radius = 72 + 16 * t + (6 + 6 * level) * wave
+                        let radius = (72 + 16 * t + (6 + 6 * level) * wave) * Double(size.width) / 218
                         let point = CGPoint(
                             x: center.x + CGFloat(radius * cos(angle)),
                             y: center.y + CGFloat(radius * sin(angle))

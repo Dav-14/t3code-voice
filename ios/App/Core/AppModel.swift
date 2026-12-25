@@ -34,6 +34,12 @@ final class AppModel: ObservableObject {
     private let endSession: @MainActor () async -> Void
     /// Goes up on each "Oublier": a refresh drops its answer if it went up meanwhile.
     private var forgottenCount = 0
+    private var nameRevision = 0
+    @Published private(set) var assistantName = "T3 Voice"
+
+    private func displayName(_ name: String?) {
+        assistantName = name.flatMap { $0.isEmpty ? nil : $0 } ?? "T3 Voice"
+    }
 
     init(
         store: ConnectionStore,
@@ -78,10 +84,16 @@ final class AppModel: ObservableObject {
     }
 
     func makeVoiceSettingsModel() -> VoiceSettingsModel {
-        VoiceSettingsModel(client: client)
+        let pairing = forgottenCount
+        return VoiceSettingsModel(client: client) { [weak self] name in
+            guard let self, self.forgottenCount == pairing else { return }
+            self.nameRevision += 1
+            self.displayName(name)
+        }
     }
 
     func refreshActivity() async {
+        let revision = nameRevision
         let forgottenCountAtStart = forgottenCount
         let result: Result<Activity, Error>
         do {
@@ -93,6 +105,7 @@ final class AppModel: ObservableObject {
         guard forgottenCountAtStart == forgottenCount else { return }
         switch result {
         case let .success(activity):
+            if revision == nameRevision { displayName(activity.assistantName) }
             activityStatus = .loaded(activity)
         case let .failure(error):
             switch error as? CompanionError {
@@ -114,6 +127,7 @@ final class AppModel: ObservableObject {
     /// ends too.
     func forget() async {
         forgottenCount += 1
+        displayName(nil)
         await endSession()
         try? store.delete()
         isPaired = false

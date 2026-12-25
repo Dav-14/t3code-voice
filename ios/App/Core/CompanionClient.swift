@@ -248,6 +248,7 @@ struct OpenedSession: Equatable {
 struct Activity: Decodable, Equatable {
     let running: [ActivityItem]
     let finished: [ActivityItem]
+    var assistantName: String?
 }
 
 struct ActivityItem: Decodable, Equatable, Identifiable {
