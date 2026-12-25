@@ -4,7 +4,7 @@ Talk to your [T3 Code](https://github.com/pingdotgg/t3code) agents from your iPh
 Ask which tasks need you, send a follow-up to Claude or Codex, and hear when a task
 finishes while your phone stays locked. The app and assistant speak French.
 
-[Get started](#get-started) · [iPhone guide](ios/README.md) · [Companion setup](companion/README.md) · [Voice history](ios/README.md#voice-history)
+[What comes from the agent](#what-comes-from-the-agent) · [Get started](#get-started) · [iPhone guide](ios/README.md) · [Companion setup](companion/README.md) · [Voice history](ios/README.md#voice-history)
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/preview/iphone.png">
@@ -31,6 +31,38 @@ While a session is open, it announces updates to tasks you follow.
 The circle reacts to the louder of two audio tracks, your microphone and the
 assistant. Its nine bars show recent audio levels over time. A louder syllable
 makes a taller bar. The bars do not represent pitch or frequency bands.
+
+## What comes from the agent
+
+**You can use T3 Voice with both repository choices set to Aucun.** Pairing,
+calls, task controls, voice previews and reply history work without a skills
+repository, a Brain or an extra MCP server.
+
+| Capability | Who provides it | Where you configure it |
+| --- | --- | --- |
+| List projects, start a task, send a message or follow progress | The companion’s built-in T3 tools | Pair the companion with T3 Code |
+| Teach the voice assistant a workflow | A skill supplies instructions to the companion’s next Codex reasoning session | **Compétences** on the paired iPhone |
+| Query another service, such as a monitoring dashboard | The agent running the task uses the tools its MCP servers expose, subject to its permissions | The target agent’s environment or project in T3 Code |
+| Archive future assistant replies | The companion exports text to a private inbox. A separate importer can add references to the Brain | **Brain** on the paired iPhone |
+
+For example, ask **« Demande à l’agent du projet de vérifier les erreurs depuis
+le dernier déploiement. »** T3 Voice passes that request to an agent through T3.
+A skill available to that agent can explain which checks to run. A monitoring
+MCP server can supply the data if the agent has access. You can change the
+agent’s monitoring tools without rebuilding the iPhone app.
+
+The companion runs its own Codex process. An MCP server configured for a T3
+agent does not automatically appear in that process. The iPhone currently
+has no MCP management screen. Selecting a skills repository copies only
+`SKILL.md` files
+into the companion’s temporary workspace. It grants no service access and
+leaves the target project’s `AGENTS.md` and `CLAUDE.md` in place.
+
+Under **Réglages vocaux → Dépôts GitHub → Compétences et Brain**, choose
+either repository, both or neither.
+[The operator prepares the available repositories](companion/deploy/README.md).
+Choosing a Brain enables archiving for new sessions. Searching existing notes
+requires a separate tool or other read access on the agent.
 
 ## Get started
 
@@ -66,10 +98,8 @@ keys stay on the server.
 The companion keeps up to 100 sessions per pairing for 30 days. It does not
 include recordings or your turns in that history. Replies can quote you.
 
-[Skills and Brain](companion/deploy/README.md) are optional and configured
-separately. Selecting a Brain automatically archives new assistant replies
-outside Git. A separate importer can add references under `conversations/raw/`.
-Deleting a history entry leaves the archive intact.
+With Brain archival enabled, full replies stay outside Git. Only references
+go into `conversations/raw/`. Deleting a history entry leaves the archive intact.
 
 ## Contributing
 
