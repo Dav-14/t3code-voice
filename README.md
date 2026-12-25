@@ -4,7 +4,7 @@ Talk to your [T3 Code](https://github.com/pingdotgg/t3code) agents from your iPh
 Ask which tasks need you, send a follow-up to Claude or Codex, and hear when a task
 finishes while your phone stays locked. The app and assistant speak French.
 
-[What comes from the agent](#what-comes-from-the-agent) · [Get started](#get-started) · [iPhone guide](ios/README.md) · [Companion setup](companion/README.md) · [Voice history](ios/README.md#voice-history)
+[Who does what](#who-does-what) · [Get started](#get-started) · [iPhone guide](ios/README.md) · [Companion setup](companion/README.md) · [Voice history](ios/README.md#voice-history)
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/preview/iphone.png">
@@ -32,21 +32,34 @@ The circle reacts to the louder of two audio tracks, your microphone and the
 assistant. Its nine bars show recent audio levels over time. A louder syllable
 makes a taller bar. The bars do not represent pitch or frequency bands.
 
-## What comes from the agent
+## Who does what
 
-The iPhone pairs with the voice service and controls the call. The service
-opens WebRTC sessions, confirms actions and sends tasks to T3 Code. A task
-uses the skills, MCP servers, permissions and project instructions of its T3
-environment. The realtime process has a separate Codex login.
+| Component | What it handles | Where to configure it |
+| --- | --- | --- |
+| [iPhone app](ios/README.md) | QR pairing, call controls, live audio levels, voice previews, task list and history | **Réglages vocaux** for the assistant’s name, voice, response style and delegation preferences |
+| [Voice sidecar](companion/README.md#sidecar-mode) | Pairing, WebRTC setup, spoken confirmations, task updates and per-device history | Voice server for login, retention and archive routing |
+| [T3 Code](https://github.com/pingdotgg/t3code) | Projects, threads, provider defaults, worktrees and the enabled skill catalogue | T3 Code project and thread settings |
+| Target agent | Executes tasks under its own instructions, skills, hooks, MCP connections and permissions | Agent environment and project instructions |
+| [Optional archive worker](#where-your-data-goes) | Filters both speakers’ words and publishes one raw transcript per routed Codex call | Server-side hook, private destination and device consent |
 
-Ask for a morning briefing in a project and Voice can suggest the matching
-skill without you naming it. Voice checks the target agent’s enabled skills
-on T3 Code. The agent decides whether to use the suggestion under its own
-instructions. Configure skills and Brain access on that agent.
+### A spoken request
 
-Run the service alongside T3 Code with [sidecar mode](companion/README.md#sidecar-mode).
-Only the server controls archival in this mode. The phone needs no GitHub
-credentials or repository settings.
+> « Prépare mon briefing du matin dans le projet Atlas. »
+
+Voice looks up the skills enabled for Atlas and the selected provider.
+It can suggest a matching skill even if you never say its name. The agent
+decides whether to use it and can read a calendar only if its tools and
+permissions allow that. A follow-up uses the existing thread’s catalogue.
+
+### Brain and skills
+
+Install shared skills in the agent environment. Configure Brain search there
+too, for example through `agent-rag search` in the agent’s instructions.
+Reading existing knowledge and archiving a call are independent. Enabling one
+does not enable the other. The phone needs no GitHub credentials.
+
+The sidecar runs alongside T3 Code with a separate Codex login for realtime
+audio. Delegated work uses the agent configured in T3 Code.
 
 ## Get started
 
