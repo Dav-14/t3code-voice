@@ -26,7 +26,9 @@ https://github.com/user-attachments/assets/d106c9c4-7c14-4b84-953e-bb87429b6266
   for the next conversation on this device.
 - **Read the assistant’s replies** in live captions or open the [voice history](ios/README.md#voice-history).
   The companion stores assistant text for up to 30 days, limited to 100 sessions per pairing.
-  Optionally [archive a selected reply history](companion/README.md#private-transcript-archive) outside Git.
+  [Choose skills and a private Brain](companion/deploy/README.md) independently.
+  Enabling a Brain archives new assistant replies automatically outside Git and
+  lets a separate importer create raw references.
 - **Install on an iPhone** from an [unsigned device build](ios/ci/README.md) using
   [SideStore](ios/README.md#install-a-native-build-with-sidestore).
 - **Start a conversation** with the Action Button, Siri, Control Center or the app.

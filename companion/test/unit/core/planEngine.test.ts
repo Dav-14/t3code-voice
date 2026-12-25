@@ -314,3 +314,13 @@ test("shutdown while opening a preview closes the late answer", async () => {
   assert.equal(planEngine.last.closed, true);
   assert.equal(clock.pendingTimers(), 0);
 });
+
+test("the selected local skills path reaches only Codex", async () => {
+  const { sessions, apiEngine, planEngine, planQuota } = setup();
+  const request = { sdpOffer: "offer", timeZone: null, skillsDirectory: "/private/reviewed" };
+  assert.equal((await sessions.open("d1", request)).status, "opened");
+  assert.equal(planEngine.last.request.skillsDirectory, request.skillsDirectory);
+  planQuota.reading = quota(1);
+  assert.equal((await sessions.open("d1", request)).status, "opened");
+  assert.ok(!JSON.stringify(apiEngine.last.request).includes(request.skillsDirectory));
+});

@@ -476,3 +476,21 @@ test("preview reports a stalled appendSpeech instead of acknowledging playback",
   await session.close();
   assert.equal(rpc.closed, true);
 });
+
+test("uses the chosen skills only for regular Codex calls, never voice previews", async () => {
+  const received: (string | undefined)[] = [];
+  const { engine } = setup({
+    startAppServer: (path?: string) => {
+      received.push(path);
+      return new FakeCodexRpc();
+    },
+  });
+  for (const preview of [true, false]) {
+    const session = await engine.openSession(
+      { ...REQUEST, preview, skillsDirectory: "/approved/skills" },
+      () => {},
+    );
+    await session.close();
+  }
+  assert.deepEqual(received, [undefined, "/approved/skills"]);
+});

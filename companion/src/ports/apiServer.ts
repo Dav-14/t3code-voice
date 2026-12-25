@@ -1,6 +1,6 @@
 // The HTTP API as `t3-voice serve` starts it.
 
-import type { AssistantTranscript, TranscriptSummary } from "./taskRegistry.ts";
+import type { AssistantTranscript, ExportTarget, TranscriptSummary } from "./taskRegistry.ts";
 
 export interface VoiceSettings {
   verbosity: "minimal" | "concise" | "detailed";
@@ -67,6 +67,9 @@ export interface VoiceSessions {
   openPreview(deviceId: string, sdpOffer: string, voice: string): Promise<OpenPreviewResult>;
   playPreview(deviceId: string, sessionId: string): Promise<PreviewPlayback>;
   closePreview(deviceId: string, sessionId: string): Promise<boolean>;
+  canPublish(deviceId: string, id: string): Promise<boolean>;
+  markExported(deviceId: string, id: string): void;
+  exportTarget(deviceId: string, id: string): ExportTarget | null;
   transcripts(deviceId: string): TranscriptSummary[];
   transcript(deviceId: string, id: string): AssistantTranscript | null;
   deleteTranscript(deviceId: string, id: string): boolean;
@@ -85,6 +88,8 @@ export interface VoiceSessions {
 export type SessionEvent = "mute" | "unmute";
 
 export interface OpenSessionRequest {
+  exportTarget?: ExportTarget;
+  skillsDirectory?: string;
   settings?: VoiceSettings;
   /** The iPhone's WebRTC SDP offer. */
   sdpOffer: string;

@@ -3,12 +3,12 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { type AddressInfo, isIPv6 } from "node:net";
+import type { DeviceRepositories } from "../../core/deviceRepositories.ts";
 import type { DevicePairing } from "../../core/pairing.ts";
 import { type RateDecision, RateLimiter } from "../../core/rateLimiter.ts";
 import { scrubSecrets } from "../../core/secrets.ts";
 import type { ApiServerOptions, RunningApiServer } from "../../ports/apiServer.ts";
 import type { DeviceAuth } from "../../ports/deviceAuth.ts";
-import type { TranscriptArchive } from "../../ports/transcriptArchive.ts";
 
 export interface RateLimit {
   limit: number;
@@ -17,7 +17,7 @@ export interface RateLimit {
 
 export interface HttpApiOptions extends ApiServerOptions {
   auth: DeviceAuth;
-  transcriptArchive?: TranscriptArchive;
+  repositories: DeviceRepositories;
   devicePairing: DevicePairing;
   limits?: { perIp: RateLimit; perDevice: RateLimit };
   /** Current time in milliseconds; injectable for tests. */
@@ -97,6 +97,22 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
 
     const deviceId = authentication.device.id;
     switch (route) {
+      case "GET /repositories":
+      case "PUT /repositories": {
+        response.setHeader("cache-control", "no-store");
+        try {
+          if (request.method === "GET") {
+            const result = await options.repositories.read(deviceId);
+            return result ? sendJson(response, 200, result) : unauthorized(response);
+          }
+          if (!(await options.repositories.save(deviceId, await readJson(request))))
+            return sendJson(response, 400, { error: "invalid_repository" });
+          response.writeHead(204);
+          return response.end();
+        } catch {
+          return sendJson(response, 503, { error: "repositories_unavailable" });
+        }
+      }
       case "GET /voice-settings": {
         response.setHeader("cache-control", "no-store");
         const result = await options.preferences.read(deviceId);
@@ -171,20 +187,23 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       if (route === "GET /transcripts") {
         return sendJson(response, 200, { transcripts: history.transcripts(deviceId) });
       }
-      const archive = options.transcriptArchive;
       const exportId = /^\/transcripts\/([A-Za-z0-9_-]{1,64})\/export$/.exec(path)?.[1];
       if (exportId && request.method === "POST") {
         if (hasBody(request)) return sendJson(response, 400, { error: "unexpected_body" });
         const transcript = history.transcript(deviceId, exportId);
         if (!transcript) return sendJson(response, 404, { error: "not_found" });
+        const archive = await options.repositories.archive(
+          deviceId,
+          history.exportTarget(deviceId, exportId),
+        );
         if (!archive) return sendJson(response, 503, { error: "export_disabled" });
         try {
-          const exported = await archive.save(
-            transcript,
-            () => history.transcript(deviceId, exportId) !== null,
+          const exported = await archive.save(transcript, () =>
+            history.canPublish(deviceId, exportId),
           );
           if (exported === "gone") return sendJson(response, 404, { error: "not_found" });
           if (exported === "conflict") return sendJson(response, 409, { error: "export_conflict" });
+          history.markExported(deviceId, exportId);
         } catch {
           log(
             "t3-voice: cannot archive transcript. Check the export directory permissions and space.",
@@ -198,7 +217,12 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       if (id && request.method === "GET") {
         const transcript = history.transcript(deviceId, id);
         if (transcript)
-          return sendJson(response, 200, { ...transcript, exportAvailable: archive !== undefined });
+          return sendJson(response, 200, {
+            ...transcript,
+            exportAvailable:
+              (await options.repositories.archive(deviceId, history.exportTarget(deviceId, id))) !==
+              undefined,
+          });
       }
       if (id && request.method === "DELETE" && history.deleteTranscript(deviceId, id)) {
         response.writeHead(204);
@@ -229,7 +253,14 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
     const timeZone = typeof body?.timeZone === "string" ? body.timeZone : null;
     const settings = await options.preferences.current(deviceId);
     if (!settings) return unauthorized(response);
-    const result = await options.voiceSessions.open(deviceId, { sdpOffer, timeZone, settings });
+    const repositories = await options.repositories.forSession(deviceId);
+    if (!repositories) return sendJson(response, 503, { error: "repositories_unavailable" });
+    const result = await options.voiceSessions.open(deviceId, {
+      sdpOffer,
+      timeZone,
+      settings,
+      ...repositories,
+    });
     switch (result.status) {
       case "opened":
         response.writeHead(201, {

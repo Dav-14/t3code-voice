@@ -12,6 +12,8 @@ export interface VoiceTool {
 export interface VoiceSessionRequest {
   /** Receive-only playback. Refuse tools and suppress automatic answers. */
   preview?: boolean;
+  /** Local reviewed skills for the Codex thread. Never sent to a different engine. */
+  skillsDirectory?: string;
   codexModel?: string;
   codexReasoningEffort?: string;
   codexVoice?: string;

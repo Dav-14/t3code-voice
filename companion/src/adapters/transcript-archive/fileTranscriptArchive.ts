@@ -29,12 +29,7 @@ export class FileTranscriptArchive implements TranscriptArchive {
     this.directory = directory;
   }
 
-  async save(
-    { id, startedAt, truncated, text }: AssistantTranscript,
-    stillPresent: () => boolean,
-  ): Promise<"saved" | "conflict" | "gone"> {
-    const dir = this.directory;
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error("Invalid transcript id.");
+  static async checkDirectory(dir: string) {
     const info = await lstat(dir);
     if (
       !isAbsolute(dir) ||
@@ -46,6 +41,16 @@ export class FileTranscriptArchive implements TranscriptArchive {
       throw new Error("The transcript archive must be a private directory.");
     }
     await requireOutsideCheckout(dir);
+    return info;
+  }
+
+  async save(
+    { id, startedAt, truncated, text }: AssistantTranscript,
+    stillPresent: () => boolean | Promise<boolean>,
+  ): Promise<"saved" | "conflict" | "gone"> {
+    const dir = this.directory;
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error("Invalid transcript id.");
+    const info = await FileTranscriptArchive.checkDirectory(dir);
     const contents = Buffer.from(
       `${JSON.stringify({ id, startedAt, truncated, text, revision: sha256(text) })}\n`,
     );
@@ -59,9 +64,9 @@ export class FileTranscriptArchive implements TranscriptArchive {
       } finally {
         await fd.close();
       }
-      // Do not yield between checking for deletion and publishing the complete entry.
+      // Recheck delivery consent and retention after the write, just before publication.
       // The hard link never replaces an existing archive.
-      if (!stillPresent()) return "gone";
+      if (!(await stillPresent())) return "gone";
       try {
         linkSync(temporary, file);
       } catch (error) {

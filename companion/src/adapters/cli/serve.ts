@@ -6,6 +6,7 @@ import { activityOf } from "../../core/activity.ts";
 import { AnnouncementQueue } from "../../core/announcementQueue.ts";
 import { TaskWatcher } from "../../core/announcements.ts";
 import { systemClock } from "../../core/clock.ts";
+import type { DeviceRepositories } from "../../core/deviceRepositories.ts";
 import { ShellState } from "../../core/shellState.ts";
 import { TaskSummaries } from "../../core/taskSummaries.ts";
 import { VoicePreferences } from "../../core/voicePreferences.ts";
@@ -61,6 +62,7 @@ export interface SummarizerSettings {
 }
 
 export interface ServeOptions {
+  repositories?: DeviceRepositories;
   store: ConfigStore;
   t3: T3Connector;
   /** main.ts plugs the HTTP adapter in here. */
@@ -92,6 +94,7 @@ export async function runServe({
   codexVoice,
   summarizer,
   pushSender,
+  repositories,
   openTaskRegistry,
   waitForStop,
   out,
@@ -170,6 +173,7 @@ export async function runServe({
     ...(acceptedCodexVersions === undefined ? {} : { acceptedVersions: acceptedCodexVersions }),
   });
   const voiceSessions = new VoiceSessionManager({
+    repositories,
     engine,
     plan: {
       listVoices: () => codex.engine.listVoices(),

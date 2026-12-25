@@ -1,6 +1,7 @@
 // Driving adapter: the `t3-voice` command line. It only knows the ports; main.ts wires
 // the real adapters in.
 
+import type { DeviceRepositories } from "../../core/deviceRepositories.ts";
 import { scrubSecrets } from "../../core/secrets.ts";
 import type { ApiServerOptions, RunningApiServer } from "../../ports/apiServer.ts";
 import { type ConfigStore, DEFAULT_T3_URL } from "../../ports/configStore.ts";
@@ -23,6 +24,7 @@ import { runSetup } from "./setup.ts";
 import { runStatus } from "./status.ts";
 
 export interface CliDependencies {
+  repositories?: DeviceRepositories;
   store: ConfigStore;
   t3: T3Connector;
   startServer(options: ApiServerOptions): Promise<RunningApiServer>;
@@ -76,6 +78,7 @@ async function dispatch(
     codexVoice,
     summarizer,
     pushSender,
+    repositories,
     openTaskRegistry,
   }: CliDependencies,
 ): Promise<number> {
@@ -106,6 +109,7 @@ async function dispatch(
         codexVoice,
         summarizer,
         pushSender,
+        repositories,
         openTaskRegistry,
         waitForStop,
         out,

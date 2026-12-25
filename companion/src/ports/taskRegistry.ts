@@ -50,9 +50,24 @@ export interface AssistantTranscript extends TranscriptSummary {
   text: string;
 }
 
+export interface ExportTarget {
+  name: string;
+  key: string;
+}
+export interface ExportJob {
+  id: string;
+  deviceId: string;
+  target: ExportTarget;
+  attempts: number;
+  due: number;
+}
+
 export interface TaskRegistry {
   /** Assistant replies from the last 100 closed sessions per paired device. */
-  saveTranscript(deviceId: string, transcript: AssistantTranscript): void;
+  saveTranscript(deviceId: string, transcript: AssistantTranscript, target?: ExportTarget): void;
+  nextExport(): ExportJob | null;
+  exportTarget(deviceId: string, id: string): ExportTarget | null;
+  finishExport(id: string, retryAt: number | null): void;
   transcripts(deviceId: string): TranscriptSummary[];
   transcript(deviceId: string, id: string): AssistantTranscript | null;
   deleteTranscript(deviceId: string, id: string): boolean;

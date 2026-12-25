@@ -20,9 +20,11 @@ import { allActivity, finishedSince24Hours } from "./activity.ts";
 import type { AnnouncementQueue } from "./announcementQueue.ts";
 import { awarenessOf } from "./awareness.ts";
 import { Confirmations } from "./confirmations.ts";
+import type { DeviceRepositories } from "./deviceRepositories.ts";
 import { planQuotaRefusal } from "./engineChoice.ts";
 import { errorKind, randomSecret, scrubSecrets } from "./secrets.ts";
 import type { ShellState } from "./shellState.ts";
+import { TranscriptOutbox } from "./transcriptOutbox.ts";
 import { VOICE_TOOLS, voiceInstructions } from "./voiceConversation.ts";
 import type { ToolOutcome, Undo, VoiceTasks } from "./voiceTasks.ts";
 
@@ -36,6 +38,7 @@ export interface PlanVoice {
 }
 
 export interface VoiceSessionManagerOptions {
+  repositories?: DeviceRepositories;
   /**
    * The engine billed to the OpenAI API key. Null when no key is set up: sessions then
    * open on the plan engine only, and answer "unavailable" when it cannot be used.
@@ -72,6 +75,7 @@ interface Preview {
 }
 
 interface ActiveSession {
+  exportTarget?: OpenSessionRequest["exportTarget"];
   transcript: string;
   separateReply: boolean;
   truncated: boolean;
@@ -155,11 +159,23 @@ export class VoiceSessionManager implements VoiceSessions {
   /** Whether a followed task ran when T3 was last reachable: kept while T3 is away. */
   private taskRanWhenLastSeen = false;
 
+  private readonly outbox?: TranscriptOutbox;
   private cancelPurge?: () => void;
 
   constructor(options: VoiceSessionManagerOptions) {
     this.options = options;
     this.schedulePurge();
+    if (options.repositories) {
+      this.outbox = new TranscriptOutbox({
+        registry: options.registry,
+        repositories: options.repositories,
+        clock: options.clock,
+        log: options.log,
+        isRevoked: options.isRevoked,
+        read: (deviceId, id) => this.transcript(deviceId, id),
+      });
+      this.outbox.wake();
+    }
   }
 
   private purgeExpired() {
@@ -175,6 +191,18 @@ export class VoiceSessionManager implements VoiceSessions {
       this.options.log("t3-voice: could not purge expired transcripts.");
     }
     this.cancelPurge = this.options.clock.schedule(HOUR_MS, () => this.schedulePurge());
+  }
+
+  async canPublish(deviceId: string, id: string) {
+    return !(await this.revoked(deviceId)) && this.transcript(deviceId, id) !== null;
+  }
+
+  markExported(deviceId: string, id: string) {
+    if (this.exportTarget(deviceId, id)) this.options.registry.finishExport(id, null);
+  }
+
+  exportTarget(deviceId: string, id: string) {
+    return this.options.registry.exportTarget(deviceId, id);
   }
 
   transcripts(deviceId: string) {
@@ -318,6 +346,7 @@ export class VoiceSessionManager implements VoiceSessions {
         this.close(session.deviceId, session.id).catch(() => {}),
       ),
     );
+    await this.outbox?.stop();
   }
 
   private async openNow(deviceId: string, request: OpenSessionRequest): Promise<OpenSessionResult> {
@@ -358,7 +387,10 @@ export class VoiceSessionManager implements VoiceSessions {
       try {
         chosen = {
           engine: plan.engine,
-          engineSession: await plan.engine.openSession(voiceRequest, onEvent),
+          engineSession: await plan.engine.openSession(
+            { ...voiceRequest, skillsDirectory: request.skillsDirectory },
+            onEvent,
+          ),
         };
       } catch (error) {
         this.options.log(
@@ -390,6 +422,7 @@ export class VoiceSessionManager implements VoiceSessions {
     const id = randomSecret(16);
     const openedAt = this.options.clock.now();
     const opened: ActiveSession = {
+      exportTarget: request.exportTarget,
       transcript: "",
       separateReply: false,
       truncated: false,
@@ -443,13 +476,18 @@ export class VoiceSessionManager implements VoiceSessions {
     session.transcript = "";
     if (!text || this.options.clock.now() - session.openedAt >= RETENTION_MS) return;
     try {
-      this.options.registry.saveTranscript(session.deviceId, {
-        id: session.id,
-        startedAt: new Date(session.openedAt).toISOString(),
-        // Redaction can lengthen the text.
-        text: text.slice(0, MAX_TRANSCRIPT_LENGTH).replace(/[\uD800-\uDBFF]$/, ""),
-        truncated: session.truncated || text.length > MAX_TRANSCRIPT_LENGTH,
-      });
+      this.options.registry.saveTranscript(
+        session.deviceId,
+        {
+          id: session.id,
+          startedAt: new Date(session.openedAt).toISOString(),
+          // Redaction can lengthen the text.
+          text: text.slice(0, MAX_TRANSCRIPT_LENGTH).replace(/[\uD800-\uDBFF]$/, ""),
+          truncated: session.truncated || text.length > MAX_TRANSCRIPT_LENGTH,
+        },
+        session.exportTarget,
+      );
+      if (session.exportTarget) this.outbox?.wake();
     } catch {
       // A history write must never keep the engine running or skip the usage record.
       this.options.log("t3-voice: could not save the assistant transcript.");

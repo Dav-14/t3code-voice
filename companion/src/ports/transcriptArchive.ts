@@ -5,6 +5,6 @@ export interface TranscriptArchive {
   /** An identical replay succeeds. Never replace a different record with the same id. */
   save(
     transcript: AssistantTranscript,
-    stillPresent: () => boolean,
+    stillPresent: () => boolean | Promise<boolean>,
   ): Promise<"saved" | "conflict" | "gone">;
 }

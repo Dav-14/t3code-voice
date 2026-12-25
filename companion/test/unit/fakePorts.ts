@@ -38,6 +38,8 @@ import {
 } from "../../src/ports/t3Backend.ts";
 import type {
   AssistantTranscript,
+  ExportJob,
+  ExportTarget,
   FollowedTask,
   TaskRegistry,
   UsageRecord,
@@ -401,7 +403,30 @@ export class InMemoryTaskRegistry implements TaskRegistry {
     return this.summaries.get(`${threadId}|${eventKey}`) ?? null;
   }
   private history = new Map<string, AssistantTranscript[]>();
-  saveTranscript(deviceId: string, transcript: AssistantTranscript) {
+  private jobs = new Map<string, ExportJob>();
+  private targets = new Map<string, ExportTarget>();
+  nextExport() {
+    return (
+      [...this.jobs.values()]
+        .filter((job) => this.transcript(job.deviceId, job.id))
+        .sort((a, b) => a.due - b.due)[0] ?? null
+    );
+  }
+  exportTarget(deviceId: string, id: string) {
+    return this.transcript(deviceId, id) ? (this.targets.get(id) ?? null) : null;
+  }
+  finishExport(id: string, retryAt: number | null) {
+    const job = this.jobs.get(id);
+    if (!job) return;
+    if (retryAt === null) this.jobs.delete(id);
+    else this.jobs.set(id, { ...job, due: retryAt, attempts: job.attempts + 1 });
+  }
+  saveTranscript(deviceId: string, transcript: AssistantTranscript, target?: ExportTarget) {
+    if (this.transcript(deviceId, transcript.id)) return;
+    if (target) {
+      this.targets.set(transcript.id, target);
+      this.jobs.set(transcript.id, { deviceId, id: transcript.id, target, due: 0, attempts: 0 });
+    }
     const records = this.history.get(deviceId) ?? [];
     this.history.set(deviceId, [transcript, ...records].slice(0, 100));
   }

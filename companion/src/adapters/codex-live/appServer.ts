@@ -3,15 +3,51 @@
 // login draws voice from the plan's quota, not from an API key).
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { type CodexRpc, CodexRpcError, type WireJson } from "./codexRpc.ts";
 
-export function startCodexAppServer(): CodexRpc {
-  // The Codex thread runs here: an empty folder, so it sees no project.
+// Keep the project, Git metadata and executable helpers out of Codex's session.
+// Copy only bounded skill documents from the operator's reviewed, read-only snapshot.
+export function prepareWorkspace(source?: string): string {
   const cwd = mkdtempSync(join(tmpdir(), "t3voice-codex-"));
+  if (source === undefined) return cwd;
+  try {
+    if (realpathSync(source) !== source) throw new Error();
+    let remaining = 2 * 1024 * 1024;
+    let count = 0;
+    for (const entry of readdirSync(source, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(entry.name)) continue;
+      const file = join(source, entry.name, "SKILL.md");
+      const info = lstatSync(file, { throwIfNoEntry: false });
+      if (!info?.isFile() || !info.size) continue;
+      remaining -= info.size;
+      count++;
+      if (remaining < 0 || count > 128) throw new Error();
+      const directory = join(cwd, ".agents", "skills", entry.name);
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+      copyFileSync(file, join(directory, "SKILL.md"));
+    }
+    if (!count) throw new Error();
+    return cwd;
+  } catch {
+    rmSync(cwd, { recursive: true, force: true });
+    throw new Error("Selected skills unavailable.");
+  }
+}
+
+export function startCodexAppServer(skillsDirectory?: string): CodexRpc {
+  const cwd = prepareWorkspace(skillsDirectory);
   const child = spawn("codex", ["app-server"], { cwd, stdio: ["pipe", "pipe", "ignore"] });
   let nextId = 1;
   let exited = false;

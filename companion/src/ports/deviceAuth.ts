@@ -32,6 +32,7 @@ export interface DeviceAuth {
 
 /** A device as the companion stores it. Only hashes of its tokens are kept. */
 export interface PairedDevice {
+  repositories?: { skills: string; brain: string };
   voiceSettings?: VoiceSettings;
   id: string;
   name: string;

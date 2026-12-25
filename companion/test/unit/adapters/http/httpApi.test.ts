@@ -4,13 +4,16 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { afterEach, describe, test } from "node:test";
 import { revokeDevice } from "../../../../src/adapters/cli/devices.ts";
+import { RepositoryCatalog } from "../../../../src/adapters/config/repositoryCatalog.ts";
 import { OpaqueTokenAuth } from "../../../../src/adapters/device-auth/opaqueTokenAuth.ts";
 import { type HttpApiOptions, startHttpApi } from "../../../../src/adapters/http/httpApi.ts";
+import { DeviceRepositories } from "../../../../src/core/deviceRepositories.ts";
 import { DevicePairing, openPairingWindow } from "../../../../src/core/pairing.ts";
 import { VoicePreferences } from "../../../../src/core/voicePreferences.ts";
 import { VoiceSessionManager } from "../../../../src/core/voiceSessions.ts";
 import { DEFAULT_SESSION_LIMITS, DEFAULT_VOICE } from "../../../../src/ports/configStore.ts";
 import type { PairedDevice } from "../../../../src/ports/deviceAuth.ts";
+import type { TranscriptArchive } from "../../../../src/ports/transcriptArchive.ts";
 import { pairedDevice } from "../../builders.ts";
 import {
   FakeClock,
@@ -19,6 +22,7 @@ import {
   FakeVoiceEngine,
   InMemoryConfigStore,
   InMemoryTaskRegistry,
+  settle,
   unusedAnnouncements,
   unusedVoiceTasks,
 } from "../../fakePorts.ts";
@@ -40,6 +44,8 @@ const ROUTES: Array<[string, string]> = [
   ["GET", "/transcripts/s1"],
   ["DELETE", "/transcripts/s1"],
   ["POST", "/transcripts/s1/export"],
+  ["GET", "/repositories"],
+  ["PUT", "/repositories"],
   ["GET", "/voice-settings"],
   ["PUT", "/voice-settings"],
 ];
@@ -51,8 +57,22 @@ afterEach(async () => {
   stopServer = null;
 });
 
+function legacyRepositories(legacy?: TranscriptArchive) {
+  return new DeviceRepositories({
+    store: Object.assign(new InMemoryConfigStore(), {
+      devices: [pairedDevice(), pairedDevice({ id: "d2" })],
+    }),
+    skills: new RepositoryCatalog(undefined),
+    archive: () => {
+      throw new Error("No Brain catalog");
+    },
+    legacy,
+  });
+}
+
 async function startApi(options: Partial<HttpApiOptions> = {}): Promise<string> {
   const api = await startHttpApi({
+    repositories: legacyRepositories(),
     preferences: new VoicePreferences(
       Object.assign(new InMemoryConfigStore(), {
         devices: [pairedDevice(), pairedDevice({ id: "d2" })],
@@ -581,12 +601,17 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
   // A real WebRTC offer is a few kilobytes: bigger than the other routes' body limit.
   const OFFER = `v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n${"a=candidate:1 1 udp 1 192.0.2.1 9 typ host\r\n".repeat(150)}`;
 
-  function voiceApi(limits = DEFAULT_SESSION_LIMITS, previewEngine?: FakeVoiceEngine) {
+  function voiceApi(
+    limits = DEFAULT_SESSION_LIMITS,
+    previewEngine?: FakeVoiceEngine,
+    repositories?: DeviceRepositories,
+  ) {
     const engine = new FakeVoiceEngine();
     const auth = new FakeDeviceAuth();
     auth.addDevice("phone-1", { id: "d1", name: "iPhone" });
     auth.addDevice("phone-2", { id: "d2", name: "iPad" });
     const voiceSessions = new VoiceSessionManager({
+      repositories,
       engine,
       plan: previewEngine
         ? {
@@ -614,6 +639,124 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: typeof body === "string" ? body : JSON.stringify(body),
     });
+
+  test("the phone selects only approved labels, independently for the next Codex session and manual export", async () => {
+    const plan = new FakeVoiceEngine({ billing: "plan_quota" });
+    const store = new InMemoryConfigStore();
+    store.devices = [pairedDevice(), pairedDevice({ id: "d2" })];
+    const archived: string[] = [];
+    const skills = new Map([["org/skills", "/private/skills"]]);
+    const brains = new Map([["org/brain", "/private/spool"]]);
+    const catalog = (paths: Map<string, string>) => ({
+      names: () => [...paths.keys()],
+      configuredPath: (name: string) => paths.get(name) ?? null,
+      directory: async (name: string) => paths.get(name) ?? null,
+    });
+    const repositories = new DeviceRepositories({
+      store,
+      skills: catalog(skills),
+      brains: catalog(brains),
+      archive: (directory) => ({
+        async save() {
+          archived.push(directory);
+          return "saved";
+        },
+      }),
+      legacy: {
+        async save() {
+          archived.push("legacy");
+          return "saved";
+        },
+      },
+    });
+    const { auth, voiceSessions } = voiceApi(DEFAULT_SESSION_LIMITS, plan, repositories);
+    const url = await startApi({ auth, voiceSessions, repositories });
+    const api = (path: string, method = "GET", body?: unknown, token = "phone-1") =>
+      fetch(url + path, {
+        method,
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      });
+    const read = async (token = "phone-1") => {
+      const response = await api("/repositories", "GET", undefined, token);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      return response.json();
+    };
+    const save = async (body: unknown) => (await api("/repositories", "PUT", body)).status;
+    const none = { skills: "", brain: "" };
+    const approved = { skills: "org/skills", brain: "org/brain" };
+    const choices = { availableSkills: [approved.skills], availableBrains: [approved.brain] };
+    assert.deepEqual(await read(), { ...none, ...choices });
+    for (const bad of [
+      { ...approved, skills: "/private/skills" },
+      { ...approved, brain: "org/skills" },
+      { ...approved, credential: "ignored" },
+      { brain: "" },
+      null,
+    ]) {
+      assert.equal(await save(bad), 400);
+    }
+    assert.equal(await save(approved), 204);
+    assert.deepEqual(await read(), { ...approved, ...choices });
+    assert.deepEqual(await read("phone-2"), { ...none, ...choices });
+    assert.deepEqual(store.devices[0]?.repositories, approved);
+    const response = await openSession(url, { sdp: OFFER, skillsDirectory: "/other" });
+    const { sessionId } = (await response.json()) as { sessionId: string };
+    assert.equal(plan.last.request.skillsDirectory, "/private/skills");
+    plan.last.emit({ type: "speech", speaker: "assistant", text: "A reply" });
+    await voiceSessions.close("d1", sessionId);
+    const detail = `/transcripts/${sessionId}`;
+    const available = async () =>
+      ((await (await api(detail)).json()) as { exportAvailable: boolean }).exportAvailable;
+    const archive = async () => (await api(`${detail}/export`, "POST")).status;
+    assert.equal(await available(), true);
+    await settle();
+    assert.deepEqual(archived, ["/private/spool"]);
+    assert.equal(await archive(), 204);
+    assert.equal(await save({ ...approved, brain: "" }), 204);
+    assert.equal(await available(), false);
+    assert.equal(await archive(), 503);
+    assert.equal(await save(approved), 204);
+    brains.clear();
+    assert.equal(await available(), false);
+    assert.equal(await archive(), 503);
+    assert.deepEqual(archived, ["/private/spool", "/private/spool"]);
+    skills.clear();
+    assert.deepEqual(await read(), { ...approved, availableSkills: [], availableBrains: [] });
+    assert.equal(await save(approved), 400);
+    assert.equal((await openSession(url, { sdp: OFFER })).status, 503);
+    assert.equal(await save(none), 204);
+    assert.equal(store.devices[0]?.repositories, undefined);
+    assert.equal((await openSession(url, { sdp: OFFER })).status, 201);
+    assert.equal(plan.last.request.skillsDirectory, undefined);
+    await voiceSessions.closeAll();
+  });
+
+  test("malformed server catalogs return a generic error without leaking paths or enabling legacy export", async () => {
+    const { auth } = voiceApi();
+    const store = Object.assign(new InMemoryConfigStore(), { devices: [pairedDevice()] });
+    const repositories = new DeviceRepositories({
+      store,
+      skills: new RepositoryCatalog(undefined),
+      brains: new RepositoryCatalog("bad/private/path"),
+      archive: () => {
+        throw new Error("unexpected");
+      },
+      legacy: {
+        async save() {
+          return "saved";
+        },
+      },
+    });
+    const url = await startApi({ auth, repositories });
+    const response = await fetch(`${url}/repositories`, {
+      headers: { authorization: "Bearer phone-1" },
+    });
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "repositories_unavailable" });
+    assert.equal(await repositories.archive("d1"), undefined);
+  });
 
   test("preview accepts only receive-only audio and an announced voice, and is device-scoped", async () => {
     const plan = new FakeVoiceEngine({ billing: "plan_quota" });
@@ -744,15 +887,15 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
       auth,
       voiceSessions,
       log: (line) => logs.push(line),
-      transcriptArchive: {
+      repositories: legacyRepositories({
         async save(transcript, stillPresent) {
           archived.push(transcript);
           if (archived.length === 2) return "conflict";
           if (archived.length === 3) throw new Error("this private text must not be logged");
           if (archived.length === 4) voiceSessions.deleteTranscript("d1", transcript.id);
-          return stillPresent() ? "saved" : "gone";
+          return (await stillPresent()) ? "saved" : "gone";
         },
-      },
+      }),
     });
     const { sessionId } = (await (await openSession(url, { sdp: OFFER })).json()) as {
       sessionId: string;

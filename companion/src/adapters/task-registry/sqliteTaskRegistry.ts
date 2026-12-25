@@ -11,6 +11,7 @@ import { ConfigError } from "../../ports/configStore.ts";
 import type { TaskSummary } from "../../ports/summarizer.ts";
 import type {
   AssistantTranscript,
+  ExportTarget,
   FollowedTask,
   TaskRegistry,
   UsageRecord,
@@ -68,6 +69,12 @@ const MIGRATIONS = [
        ORDER BY started_at DESC, rowid DESC LIMIT -1 OFFSET 100
      );
    END`,
+  // One insert queues the export. Retention and deletion discard it with its transcript.
+  `ALTER TABLE assistant_transcripts ADD COLUMN export_name TEXT;
+   ALTER TABLE assistant_transcripts ADD COLUMN export_key TEXT;
+   ALTER TABLE assistant_transcripts ADD COLUMN export_due INTEGER;
+   ALTER TABLE assistant_transcripts ADD COLUMN export_attempts INTEGER NOT NULL DEFAULT 0;
+   CREATE INDEX exports_due ON assistant_transcripts(export_due) WHERE export_due IS NOT NULL`,
 ];
 
 interface Row {
@@ -212,17 +219,52 @@ export class SqliteTaskRegistry implements TaskRegistry {
     }));
   }
 
-  saveTranscript(deviceId: string, transcript: AssistantTranscript) {
+  saveTranscript(deviceId: string, transcript: AssistantTranscript, target?: ExportTarget) {
     this.db
-      .prepare(`INSERT INTO assistant_transcripts (device_id, id, started_at, truncated, text)
-      VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`)
+      .prepare(`INSERT INTO assistant_transcripts (device_id, id, started_at, truncated, text,export_name,export_key,export_due)
+      VALUES (?, ?, ?, ?, ?,?,?,?) ON CONFLICT(id) DO NOTHING`)
       .run(
         deviceId,
         transcript.id,
         transcript.startedAt,
         Number(transcript.truncated),
         transcript.text,
+        target?.name ?? null,
+        target?.key ?? null,
+        target ? 0 : null,
       );
+  }
+
+  nextExport() {
+    const row = this.db
+      .prepare(`SELECT id, device_id, export_name, export_key, export_due, export_attempts
+      FROM assistant_transcripts WHERE export_due IS NOT NULL ORDER BY export_due,rowid LIMIT 1`)
+      .get();
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      deviceId: String(row.device_id),
+      target: { name: String(row.export_name), key: String(row.export_key) },
+      due: Number(row.export_due),
+      attempts: Number(row.export_attempts),
+    };
+  }
+
+  exportTarget(deviceId: string, id: string) {
+    const row = this.db
+      .prepare(
+        `SELECT export_name,export_key FROM assistant_transcripts WHERE device_id=? AND id=? AND export_name IS NOT NULL`,
+      )
+      .get(deviceId, id);
+    return row ? { name: String(row.export_name), key: String(row.export_key) } : null;
+  }
+
+  finishExport(id: string, retryAt: number | null) {
+    this.db
+      .prepare(
+        `UPDATE assistant_transcripts SET export_due=?,export_attempts=export_attempts+1 WHERE id=? AND export_due IS NOT NULL`,
+      )
+      .run(retryAt, id);
   }
 
   transcripts(deviceId: string) {

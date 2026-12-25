@@ -9,6 +9,7 @@ import { CodexLiveEngine } from "./adapters/codex-live/codexLiveEngine.ts";
 import { CodexPlanQuota } from "./adapters/codex-live/codexPlanQuota.ts";
 import { DEFAULT_CODEX_VERSIONS } from "./adapters/codex-live/compatibility.ts";
 import { defaultConfigDir, FileConfigStore } from "./adapters/config/fileConfigStore.ts";
+import { RepositoryCatalog } from "./adapters/config/repositoryCatalog.ts";
 import { OpaqueTokenAuth } from "./adapters/device-auth/opaqueTokenAuth.ts";
 import { GptLiveEngine } from "./adapters/gpt-live/gptLiveEngine.ts";
 import { openAiTransport } from "./adapters/gpt-live/openAiTransport.ts";
@@ -23,6 +24,7 @@ import {
 } from "./adapters/task-registry/sqliteTaskRegistry.ts";
 import { FileTranscriptArchive } from "./adapters/transcript-archive/fileTranscriptArchive.ts";
 import { systemClock } from "./core/clock.ts";
+import { DeviceRepositories } from "./core/deviceRepositories.ts";
 import { DevicePairing } from "./core/pairing.ts";
 
 // `t3-voice status | head` closes stdout early; that is not an error.
@@ -34,16 +36,29 @@ process.stdout.on("error", (error: NodeJS.ErrnoException) => {
 const configDir = defaultConfigDir();
 const store = new FileConfigStore(configDir);
 const exportDir = process.env.T3VOICE_TRANSCRIPT_EXPORT_DIR;
+const brainRepos = process.env.T3VOICE_BRAIN_REPOS;
 const auth = new OpaqueTokenAuth(store);
+
+const repositories = new DeviceRepositories({
+  store,
+  skills: new RepositoryCatalog(process.env.T3VOICE_SKILLS_REPOS),
+  brains:
+    brainRepos === undefined
+      ? undefined
+      : new RepositoryCatalog(brainRepos, FileTranscriptArchive.checkDirectory),
+  archive: (directory) => new FileTranscriptArchive(directory),
+  legacy: exportDir ? new FileTranscriptArchive(exportDir) : undefined,
+});
 
 process.exitCode = await runCli(process.argv.slice(2), {
   store,
+  repositories,
   t3: new WebSocketT3Connector(),
   startServer: (options) =>
     startHttpApi({
       ...options,
       auth,
-      transcriptArchive: exportDir ? new FileTranscriptArchive(exportDir) : undefined,
+      repositories,
       devicePairing: new DevicePairing({ store, auth }),
     }),
   voiceEngine: ({ apiKey, ...settings }) =>

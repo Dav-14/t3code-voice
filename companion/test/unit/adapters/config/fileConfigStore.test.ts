@@ -547,7 +547,9 @@ test("private voice preferences survive reopening the device store", async () =>
     codexModel: "test",
     codexReasoningEffort: "low",
   };
-  await new FileConfigStore(dir).updateDevices(() => [{ ...DEVICE, voiceSettings }]);
+  const repositories = { skills: "example/guides", brain: "example/archive" };
+  await new FileConfigStore(dir).updateDevices(() => [{ ...DEVICE, voiceSettings, repositories }]);
+  assert.deepEqual((await new FileConfigStore(dir).loadDevices())[0]?.repositories, repositories);
   assert.deepEqual((await new FileConfigStore(dir).loadDevices())[0]?.voiceSettings, voiceSettings);
   assert.equal((await stat(join(dir, "devices.json"))).mode & 0o777, 0o600);
 });

@@ -122,7 +122,10 @@ export class CodexLiveEngine implements VoiceEngine {
   ): Promise<VoiceSession> {
     let rpc: CodexRpc;
     try {
-      rpc = await startPinnedCodex(this.options);
+      rpc = await startPinnedCodex(
+        this.options,
+        request.preview ? undefined : request.skillsDirectory,
+      );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw new VoiceEngineError(`Codex cannot be used: ${message}.`);

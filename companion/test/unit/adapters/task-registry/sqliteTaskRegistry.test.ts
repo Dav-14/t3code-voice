@@ -252,3 +252,33 @@ describe("Assistant transcripts", () => {
     registry.close();
   });
 });
+
+test("the transcript and its destination survive restart together, without backfill or redirection", async () => {
+  const path = join(await privateDir(), "tasks.sqlite");
+  const registry = SqliteTaskRegistry.open(path);
+  const old = { id: "old", startedAt: "2026-10-25T10:00:00.000Z", text: "Reply", truncated: false };
+  const item = { ...old, id: "new" };
+  const target = { name: "org/brain", key: "fingerprint" };
+  registry.saveTranscript("phone", old);
+  registry.saveTranscript("phone", item, target);
+  registry.saveTranscript("phone", item, { name: "other/brain", key: "other" });
+  registry.close();
+  const next = SqliteTaskRegistry.open(path);
+  const job = { id: item.id, deviceId: "phone", target, attempts: 0, due: 0 };
+  assert.deepEqual(next.nextExport(), job);
+  assert.equal(next.exportTarget("other", item.id), null);
+  next.finishExport(item.id, 100);
+  next.close();
+  const final = SqliteTaskRegistry.open(path);
+  assert.deepEqual(final.nextExport(), { ...job, due: 100, attempts: 1 });
+  final.finishExport(item.id, null);
+  assert.equal(final.nextExport(), null);
+  assert.deepEqual(final.exportTarget("phone", item.id), target);
+  final.saveTranscript("phone", { ...item, id: "pending" }, target);
+  final.deleteTranscript("phone", "pending");
+  assert.equal(final.nextExport(), null);
+  final.saveTranscript("phone", { ...item, id: "expired" }, target);
+  final.purgeTranscripts(item.startedAt);
+  assert.equal(final.nextExport(), null);
+  final.close();
+});

@@ -35,7 +35,7 @@ export class CodexRpcError extends Error {
 
 export interface CodexAppServerOptions {
   /** Spawns a fresh `codex app-server`. Throws when it cannot. */
-  startAppServer(): CodexRpc;
+  startAppServer(skillsDirectory?: string): CodexRpc;
   clock: Clock;
   /** The Codex versions the adapter was tested with. Never a range. */
   acceptedVersions: string[];
@@ -48,8 +48,11 @@ export const ANSWER_TIMEOUT_MS = 10_000;
  * Starts an app-server and initializes it. Throws, with the app-server stopped, when it
  * cannot start, does not answer, or is not a pinned Codex version.
  */
-export async function startPinnedCodex(options: CodexAppServerOptions): Promise<CodexRpc> {
-  const rpc = options.startAppServer();
+export async function startPinnedCodex(
+  options: CodexAppServerOptions,
+  skillsDirectory?: string,
+): Promise<CodexRpc> {
+  const rpc = options.startAppServer(skillsDirectory);
   try {
     const initialized = await withTimeout(
       options.clock,
