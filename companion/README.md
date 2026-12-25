@@ -82,16 +82,19 @@ Routes:
     the Codex speaking voice, with an empty string for the service default. These
     fields do not select a T3 task agent or change GPT-Live billing. If a catalogue
     is unavailable, keep the current selection or reset it to the default.
-- `GET /repositories` returns the paired device's `skills` and `brain` names plus
+- Outside sidecar mode, `GET /repositories` returns the paired device's `skills` and `brain` names plus
   the operator's `availableSkills` and `availableBrains` arrays. A saved name may
   be absent from the list if the operator removed it. Replace or clear that name.
-- `PUT /repositories` accepts exactly `{"skills":"owner/guides","brain":"owner/brain"}`.
+- Outside sidecar mode, `PUT /repositories` accepts exactly `{"skills":"owner/guides","brain":"owner/brain"}`.
   Each name must match the corresponding list or be `""` to disconnect that role.
   Saving a Brain **enables automatic archiving for future sessions**. The endpoint
   returns `204` on success, `400` for invalid choices and `503` for a malformed
   server catalogue. Both routes require authentication and use `no-store`.
-- `POST /voice-preview` accepts only `{"sdp":"<receive-only offer>","voice":"<name>"}`.
-  Negotiate one audio section with `a=recvonly`, without a microphone or data channel.
+- `POST /voice-preview` accepts only `{"sdp":"<audio offer>","voice":"<name>"}`.
+  Negotiate one audio section with `a=sendrecv` and no data channel. The iPhone
+  generates silent frames locally to drive Codex playback. The companion can
+  validate the offer but cannot inspect the direct WebRTC audio. Legacy
+  `a=recvonly` offers are accepted but may produce no sound.
   Use an empty name for the Codex default or a voice from its current V3 list.
   A `201` response contains `sessionId` and the SDP answer in `sdp`. An invalid offer
   or voice returns `400`. A conversation or preview already open on this device
@@ -458,7 +461,21 @@ open, and prints the `chmod` command that fixes it.
 
 Secrets are never printed or logged.
 
-### Device repositories
+### Sidecar mode
+
+Set `T3VOICE_SIDECAR` to `{}` in the voice container to disable both
+`/repositories` methods and ignore legacy phone skills. T3 tasks use the target
+agent's skills and MCP tools. The voice process still needs its own Codex home
+and a scoped T3 pairing. Never share a writable login with the T3 process.
+
+The empty map preserves each device's previous archive choice. New pairings
+start without an archive. To change future exports on the server, map the
+device ID from `t3-voice devices list` to a name in `T3VOICE_BRAIN_REPOS` or
+an empty string to disable. Restart the service after changing the map. This
+does not move pending deliveries. Removing a key restores the stored choice.
+An invalid policy prevents startup. Keep the map out of public configuration.
+
+### Device repositories (legacy clients outside sidecar mode)
 
 Follow the [operator setup guide](deploy/README.md) to prepare local directories.
 Restart the companion after changing the two environment variables. Each is a JSON

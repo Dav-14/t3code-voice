@@ -99,6 +99,8 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
     switch (route) {
       case "GET /repositories":
       case "PUT /repositories": {
+        if (options.repositories.managedByServer)
+          return sendJson(response, 404, { error: "not_found" });
         response.setHeader("cache-control", "no-store");
         try {
           if (request.method === "GET") {
@@ -139,8 +141,7 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       const sessions = options.voiceSessions;
       if (route === "POST /voice-preview") {
         const body = await readJson(request, MAX_OFFER_BYTES);
-        if (!receiveOnlyAudio(body?.sdp))
-          return sendJson(response, 400, { error: "invalid_offer" });
+        if (!previewAudio(body?.sdp)) return sendJson(response, 400, { error: "invalid_offer" });
         if (typeof body.voice !== "string" || Object.keys(body).length !== 2)
           return sendJson(response, 400, { error: "invalid_voice" });
         const result = await sessions.openPreview(deviceId, body.sdp, body.voice);
@@ -344,8 +345,9 @@ function hasBody(request: IncomingMessage) {
   );
 }
 
-// A preview may negotiate just one incoming audio track, with no microphone or data channel.
-function receiveOnlyAudio(offer: unknown): offer is string {
+// One audio track, no data channel. Older clients only receive. New clients send
+// synthetic silence to drive Codex playback. SDP cannot verify the audio contents.
+function previewAudio(offer: unknown): offer is string {
   if (typeof offer !== "string" || /\r(?!\n)|\0/.test(offer)) return false;
   const lines = offer.split(/\r?\n/);
   if (lines[0] !== "v=0") return false;
@@ -358,7 +360,7 @@ function receiveOnlyAudio(offer: unknown): offer is string {
       audio = true;
     }
     if (/^a=(sendonly|sendrecv|inactive|recvonly)/i.test(line)) {
-      if (!audio || receive || line !== "a=recvonly") return false;
+      if (!audio || receive || (line !== "a=recvonly" && line !== "a=sendrecv")) return false;
       receive = true;
     }
   }

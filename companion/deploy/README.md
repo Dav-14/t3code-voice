@@ -1,8 +1,8 @@
 # Connect a skills repository and a private Brain
 
-The operator authorizes local Git checkouts. A paired iPhone chooses from their
-GitHub names under **Réglages vocaux → Dépôts GitHub**. Both choices start empty.
-Only authorize repositories that every paired device may see and use.
+Use [sidecar mode](../README.md#sidecar-mode) for server-managed archival.
+Configure skills and MCP servers in T3 Code. Only legacy clients outside
+sidecar mode can select repositories through the API.
 
 ## Prepare the server
 
@@ -44,14 +44,14 @@ Generate the matching importer configuration on the importer host with
 `node deploy/repositories.mjs routes "$BRAIN_CHECKOUT" "$VOICE_INBOX"`.
 Install the resulting JSON as the importer's private `routes.json` with mode
 `0600`. Use the importer's own paths for a separate host. Enable the importer’s
-file watcher and recovery timer before enabling archival on the phone. The companion emits one JSON file per closed
+file watcher and recovery timer before enabling archival on the server. The companion emits one JSON file per closed
 conversation containing assistant text. The importer creates a reference in
 `conversations/raw/`. Without that worker the files remain in the inbox.
 The services do not push private material to GitHub. Review the project’s own
 Git synchronization policy separately.
 
-Confirm **Enregistrer et activer** and complete a test conversation with
+Enable a test route on the server and complete a test conversation with
 synthetic text. Check the private file and the matching raw reference, then
-replay the import and confirm the reference remains unique. Choose **Aucun**
+replay the import and confirm the reference remains unique. Set the device route to an empty string
 to stop archiving future sessions. Removing phone history leaves archived
 copies in place. Apply a separate retention policy to the inbox and references.

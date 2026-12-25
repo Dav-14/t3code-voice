@@ -6,6 +6,8 @@ import { sha256 } from "./secrets.ts";
 
 interface RepositoryOptions {
   store: ConfigStore;
+  /** Sidecar policy overrides by device ID. An empty map preserves existing archival consent. */
+  sidecar?: ReadonlyMap<string, string>;
   skills: DirectoryCatalog;
   brains?: DirectoryCatalog;
   archive(directory: string): TranscriptArchive;
@@ -29,12 +31,19 @@ export class DeviceRepositories {
     this.options = options;
   }
 
+  get managedByServer() {
+    return this.options.sidecar !== undefined;
+  }
+
   private async selection(id: string) {
     const device = (await this.options.store.loadDevices()).find(
       (d) => d.id === id && d.revokedAt === null,
     );
     if (!device) return null;
-    const selected = device.repositories ?? empty;
+    const previous = device.repositories ?? empty;
+    const selected = this.options.sidecar
+      ? { skills: "", brain: this.options.sidecar.get(id) ?? previous.brain }
+      : previous;
     if (
       (selected.skills !== "" && !isRepositoryName(selected.skills)) ||
       (selected.brain !== "" && !isRepositoryName(selected.brain))
@@ -56,6 +65,7 @@ export class DeviceRepositories {
   }
 
   async save(id: string, value: unknown) {
+    if (this.managedByServer) return false;
     if (!value || typeof value !== "object" || Object.keys(value).length !== 2) return false;
     const { skills, brain } = value as Record<string, unknown>;
     const available = await this.read(id);

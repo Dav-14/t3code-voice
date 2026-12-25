@@ -593,7 +593,7 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertTrue(controller.previewSpeaker)
         XCTAssertTrue(calls.isEmpty)
         await controller.startPreview(voice: "marin")
-        XCTAssertTrue(call.receiveOnly)
+        XCTAssertTrue(call.isPreviewCall)
         XCTAssertTrue(call.speakerOn)
         await call.emit(.previewConnected)
         controller.togglePreviewSpeaker()
@@ -634,7 +634,7 @@ final class VoiceSessionControllerTests: XCTestCase {
     func testPreviewOnlyPlaysTheDraftOnceConnectedAndKeepsLiveHistorySeparate() async throws {
         transport.responses = [opened, response(204), response(204)]
         await controller.startPreview(voice: "marin")
-        XCTAssertTrue(call.receiveOnly)
+        XCTAssertTrue(call.isPreviewCall)
         XCTAssertEqual(authenticator.askCount, 1)
         XCTAssertEqual(controller.previewState, .connecting)
         XCTAssertEqual(call.acceptedAnswer, "v=0 answer")
@@ -671,7 +671,7 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(controller.previewState, .idle)
         authenticator.allows = true
         await startLiveSession()
-        XCTAssertFalse(call.receiveOnly)
+        XCTAssertFalse(call.isPreviewCall)
         await controller.startPreview(voice: "")
         XCTAssertEqual(calls.count, 1)
         XCTAssertEqual(authenticator.askCount, 2)

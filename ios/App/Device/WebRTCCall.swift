@@ -27,17 +27,17 @@ final class WebRTCCall: NSObject, VoiceCall {
     private var audioActive = false
     private var routeChangeObserver: NSObjectProtocol?
 
-    func start(receiveOnly: Bool, onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String {
-        if !receiveOnly {
+    func start(isPreviewCall: Bool, onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String {
+        if !isPreviewCall {
             guard await AVAudioApplication.requestRecordPermission() else { throw VoiceCallError.microphoneDenied }
         }
         do {
             // End may come while iOS asks for the microphone, or while WebRTC makes the offer.
             try stopIfHungUp()
             _ = Self.ssl
-            let observer = CallObserver(receiveOnly: receiveOnly, onEvent: onEvent)
+            let observer = CallObserver(isPreviewCall: isPreviewCall, onEvent: onEvent)
             self.observer = observer
-            if receiveOnly {
+            if isPreviewCall {
                 try activatePreview(observer: observer)
             } else {
                 try activateAudioSession()
@@ -206,7 +206,7 @@ final class WebRTCCall: NSObject, VoiceCall {
     private func activatePreview(observer: CallObserver) throws {
         let session = AVAudioSession.sharedInstance()
         // iOS requires playAndRecord for a speaker override. PreviewAudioDevice
-        // still opens only the output node and rejects all recording requests.
+        // opens only the output node and generates silent frames for WebRTC.
         try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP])
         try session.setActive(true)
         audioActive = true
@@ -260,9 +260,10 @@ final class WebRTCCall: NSObject, VoiceCall {
         }
         self.peer = peer
         if previewFactory != nil {
-            let options = RTCRtpTransceiverInit()
-            options.direction = .recvOnly
-            guard peer.addTransceiver(of: .audio, init: options) != nil else { throw VoiceCallError.failed }
+            // The preview factory has no hardware input. Keep its track separate
+            // from the live microphone and omit the realtime data channel.
+            let silence = factory.audioTrack(with: factory.audioSource(with: constraints), trackId: "silence")
+            guard peer.add(silence, streamIds: ["preview"]) != nil else { throw VoiceCallError.failed }
             return peer
         }
         let microphone = Self.factory.audioTrack(with: Self.factory.audioSource(with: constraints), trackId: "mic")
@@ -283,11 +284,11 @@ private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataCh
     private let lock = NSLock()
     private var ended = false
 
-    private let receiveOnly: Bool
+    private let isPreviewCall: Bool
 
-    init(receiveOnly: Bool, onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) {
+    init(isPreviewCall: Bool, onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) {
         let (stream, events) = AsyncStream.makeStream(of: VoiceCallEvent.self)
-        self.receiveOnly = receiveOnly
+        self.isPreviewCall = isPreviewCall
         self.events = events
         super.init()
         Task { @MainActor in
@@ -308,8 +309,8 @@ private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataCh
     }
 
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCPeerConnectionState) {
-        if receiveOnly && newState == .connected { report(.previewConnected) }
-        if newState == .failed || (receiveOnly && newState == .disconnected) { report(.lost) }
+        if isPreviewCall && newState == .connected { report(.previewConnected) }
+        if newState == .failed || (isPreviewCall && newState == .disconnected) { report(.lost) }
     }
 
     func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {

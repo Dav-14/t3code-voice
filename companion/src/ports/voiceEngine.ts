@@ -10,7 +10,7 @@ export interface VoiceTool {
 }
 
 export interface VoiceSessionRequest {
-  /** Receive-only playback. Refuse tools and suppress automatic answers. */
+  /** Voice preview. Refuse tools and suppress automatic answers. */
   preview?: boolean;
   /** Local reviewed skills for the Codex thread. Never sent to a different engine. */
   skillsDirectory?: string;

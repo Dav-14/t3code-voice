@@ -143,8 +143,8 @@ enum VoiceCallEvent: Equatable {
 /// One WebRTC call to the voice engine, with the audio session. A new one for each session.
 @MainActor
 protocol VoiceCall: AnyObject {
-    /// Receive-only calls must never initialize audio input.
-    func start(receiveOnly: Bool, onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String
+    /// Previews must never open the microphone. Only synthetic silence may leave the phone.
+    func start(isPreviewCall: Bool, onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String
     func accept(answer: String) async throws
     /// Sends the voice to the iPhone speaker, or back to the earpiece or the headset. It
     /// changes only the output: the audio session stays active.
@@ -235,7 +235,7 @@ final class VoiceSessionController: ObservableObject {
         let call = makeCall()
         self.call = call
         do {
-            let offer = try await call.start(receiveOnly: false) { [weak self, weak call] event in
+            let offer = try await call.start(isPreviewCall: false) { [weak self, weak call] event in
                 guard let self, let call else { return }
                 await self.handle(event, from: call)
             }
@@ -442,7 +442,7 @@ extension VoiceSessionController {
         let call = makeCall()
         self.call = call
         do {
-            let offer = try await call.start(receiveOnly: true) { [weak self, weak call] event in
+            let offer = try await call.start(isPreviewCall: true) { [weak self, weak call] event in
                 guard let self, let call else { return }
                 await self.handlePreview(event, from: call)
             }
@@ -465,7 +465,7 @@ extension VoiceSessionController {
                 return
             }
             session = opened
-            // A receive-only offer has no event channel. Bound playback and ICE setup
+            // A preview offer has no event channel. Bound playback and ICE setup
             // to the companion's lifetime even if this peer never reports a disconnect.
             previewTimeout = Task { [weak self, weak call] in
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }

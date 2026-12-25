@@ -354,19 +354,3 @@ extension CompanionClient {
         response.status == 503 && errorCode(response) == "preview_unavailable" ? .voiceUnavailable : commonError(response)
     }
 }
-
-extension CompanionClient {
-    func repositories() async throws -> RepositorySettingsResponse {
-        let response = try await sendWithToken(method: "GET", path: "repositories", connection: storedConnection())
-        guard response.status == 200 else { throw commonError(response) }
-        return try JSONDecoder().decode(RepositorySettingsResponse.self, from: response.body)
-    }
-
-    func saveRepositories(_ selection: RepositorySelection) async throws {
-        let response = try await sendWithToken(
-            method: "PUT", path: "repositories",
-            body: JSONEncoder().encode(selection), connection: storedConnection()
-        )
-        guard response.status == 204 else { throw commonError(response) }
-    }
-}

@@ -34,35 +34,14 @@ makes a taller bar. The bars do not represent pitch or frequency bands.
 
 ## What comes from the agent
 
-**You can use T3 Voice with both repository choices set to Aucun.** Pairing,
-calls, task controls, voice previews and reply history work without a skills
-repository, a Brain or an extra MCP server.
+The iPhone pairs with the voice service and controls the call. The service
+opens WebRTC sessions, confirms actions and sends tasks to T3 Code. A task
+uses the skills, MCP servers, permissions and project instructions of its T3
+environment. The realtime process has a separate Codex login.
 
-| Capability | Who provides it | Where you configure it |
-| --- | --- | --- |
-| List projects, start a task, send a message or follow progress | The companion’s built-in T3 tools | Pair the companion with T3 Code |
-| Teach the voice assistant a workflow | A skill supplies instructions to the companion’s next Codex reasoning session | **Compétences** on the paired iPhone |
-| Query another service, such as a monitoring dashboard | The agent running the task uses the tools its MCP servers expose, subject to its permissions | The target agent’s environment or project in T3 Code |
-| Archive future assistant replies | The companion exports text to a private inbox. A separate importer can add references to the Brain | **Brain** on the paired iPhone |
-
-For example, ask **« Demande à l’agent du projet de vérifier les erreurs depuis
-le dernier déploiement. »** T3 Voice passes that request to an agent through T3.
-A skill available to that agent can explain which checks to run. A monitoring
-MCP server can supply the data if the agent has access. You can change the
-agent’s monitoring tools without rebuilding the iPhone app.
-
-The companion runs its own Codex process. An MCP server configured for a T3
-agent does not automatically appear in that process. The iPhone currently
-has no MCP management screen. Selecting a skills repository copies only
-`SKILL.md` files
-into the companion’s temporary workspace. It grants no service access and
-leaves the target project’s `AGENTS.md` and `CLAUDE.md` in place.
-
-Under **Réglages vocaux → Dépôts GitHub → Compétences et Brain**, choose
-either repository, both or neither.
-[The operator prepares the available repositories](companion/deploy/README.md).
-Choosing a Brain enables archiving for new sessions. Searching existing notes
-requires a separate tool or other read access on the agent.
+Run the service alongside T3 Code with [sidecar mode](companion/README.md#sidecar-mode).
+Only the server controls archival in this mode. The phone needs no GitHub
+credentials or repository settings.
 
 ## Get started
 
@@ -83,6 +62,8 @@ Open **Réglages vocaux** from the gear on the home screen.
   that name from the next conversation.
 - **Try a voice.** Choose **Écouter la voix** and tap the speaker before or
   during playback. Previews use Codex quota and stay out of voice history.
+  The preview sends synthetic silence with the microphone closed. Update the
+  [companion](companion/README.md) before the app to enable this audio stream.
   The preview and live call have separate speaker controls.
 - **Choose how it responds.** Set reply length and personal instructions.
   The model and reasoning effort apply to the Codex thread that handles

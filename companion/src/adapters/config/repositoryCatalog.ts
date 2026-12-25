@@ -62,3 +62,17 @@ export class RepositoryCatalog implements DirectoryCatalog {
     }
   }
 }
+
+export function sidecarPolicy(raw?: string): ReadonlyMap<string, string> | undefined {
+  if (raw === undefined) return undefined;
+  const value: unknown = JSON.parse(raw);
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("Invalid sidecar policy.");
+  const policy = new Map<string, string>();
+  for (const [id, brain] of Object.entries(value)) {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id) || (brain !== "" && !isRepositoryName(brain)))
+      throw new Error("Invalid sidecar policy.");
+    policy.set(id, brain);
+  }
+  return policy;
+}

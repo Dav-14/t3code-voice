@@ -55,10 +55,6 @@ final class VoiceSettingsModel: ObservableObject {
         self.client = client
     }
 
-    func makeRepositorySettingsModel() -> RepositorySettingsModel {
-        RepositorySettingsModel(client: client)
-    }
-
     var hasChanges: Bool {
         guard let response else { return false }
         return draft != response.settings

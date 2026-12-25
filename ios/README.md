@@ -40,6 +40,9 @@ cannot set the audio engine’s silence threshold or guarantee interruption timi
 
 Select a voice (including **Par défaut**) and tap **Écouter la voix**. After Face ID
 or the device passcode, the companion asks Codex to say a short French phrase.
+Update the companion before installing this app. Older companions reject the
+new bidirectional offer. The preview sends synthetic silence to keep Codex
+playback moving without requesting microphone access or opening an input node.
 Each preview uses Codex quota. It leaves the draft unsaved and creates no history.
 Tap the speaker beside **Écouter la voix** before or during a sample to switch
 between the iPhone loudspeaker and the receiver or connected headphones. Indigo
@@ -55,27 +58,11 @@ On an iPhone, verify playback with microphone access denied, default and unsaved
 voices, cancellation during connection, and a subsequent live call with microphone
 access restored. Check that the preview creates no history entry or Live Activity.
 
-### Choose GitHub repositories
+### Server-managed integrations
 
-Open **Réglages vocaux → Dépôts GitHub → Compétences et Brain**. Both choices
-start at **Aucun**. Choose either role, both, or neither and tap **Enregistrer**.
-Saving these choices is independent of saving or resetting voice preferences.
-Select **Aucun** again to disconnect a role.
-
-- **Compétences** supplies skills for the next Codex reasoning session. The
-  project's `AGENTS.md` and `CLAUDE.md` remain in place.
-- **Brain** enables automatic archival when you confirm **Enregistrer et activer**.
-  Each new session with assistant text is archived when it closes. The raw replies
-  stay in a private folder outside the repository. Only a reference goes into
-  the Brain’s `raw` area. The archive excludes audio and user turns. Replies may
-  quote private information. Nothing is automatically promoted to validated
-  knowledge. Selecting **Aucun** stops future exports and keeps existing copies.
-  Earlier conversations are never backfilled automatically.
-
-The operator prepares trusted local checkouts on the server. The phone lists repositories approved for
-each role. If a list is empty, ask the operator to configure a repository for
-that role and reopen the screen. If a saved choice becomes unavailable, replace
-it or choose **Aucun**. Older companions need an update to show these choices.
+T3 tasks use the skills and MCP tools configured in their environment. The
+server manages archival. Ask the operator to change future exports. Previously
+archived copies are retained separately.
 
 ## Voice history
 
@@ -116,7 +103,7 @@ the first launch.
 Open **⋯ → Historique vocal** and select a closed conversation. Read the assistant's
 replies before tapping **Archiver manuellement pour le Brain**. This option appears when the
 companion reports that export is available. If absent, check the companion version
-and the selected Brain repository.
+and the server archive policy.
 
 Confirm only if you want to retain an independent private copy. The iPhone sends
 the session ID through the authenticated route. The companion prepares the copy
@@ -156,10 +143,10 @@ account identifiers, pairing data and private text from the report.
   Control Center and Live Activity controls. Pause while talking and interrupt a
   reply. Confirm that stopping speech leaves the task running.
 - Save a voice, model, effort and prompt. Verify they apply at the next start.
-  With synthetic replies, enable a test Brain and close a new session. Check the
+  With synthetic replies, enable a test Brain on the server and close a new session. Check the
   private archive and the reference in `raw`. Verify that older sessions remain
   untouched. Export one manually, retry and check that only one copy exists.
-  Select **Aucun** and verify that the next session creates no archive. Delete
+  Disable the server route and verify that the next session creates no archive. Delete
   the history entry and confirm that the independent copy remains.
 - Install a second version from the source. Verify pairing and preferences.
   Separately refresh the app from SideStore without a computer. Verify the new

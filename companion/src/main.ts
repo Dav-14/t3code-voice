@@ -9,7 +9,7 @@ import { CodexLiveEngine } from "./adapters/codex-live/codexLiveEngine.ts";
 import { CodexPlanQuota } from "./adapters/codex-live/codexPlanQuota.ts";
 import { DEFAULT_CODEX_VERSIONS } from "./adapters/codex-live/compatibility.ts";
 import { defaultConfigDir, FileConfigStore } from "./adapters/config/fileConfigStore.ts";
-import { RepositoryCatalog } from "./adapters/config/repositoryCatalog.ts";
+import { RepositoryCatalog, sidecarPolicy } from "./adapters/config/repositoryCatalog.ts";
 import { OpaqueTokenAuth } from "./adapters/device-auth/opaqueTokenAuth.ts";
 import { GptLiveEngine } from "./adapters/gpt-live/gptLiveEngine.ts";
 import { openAiTransport } from "./adapters/gpt-live/openAiTransport.ts";
@@ -41,6 +41,7 @@ const auth = new OpaqueTokenAuth(store);
 
 const repositories = new DeviceRepositories({
   store,
+  sidecar: sidecarPolicy(process.env.T3VOICE_SIDECAR),
   skills: new RepositoryCatalog(process.env.T3VOICE_SKILLS_REPOS),
   brains:
     brainRepos === undefined

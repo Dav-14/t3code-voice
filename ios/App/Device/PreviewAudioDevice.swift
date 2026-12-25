@@ -1,10 +1,11 @@
 import AVFoundation
 import WebRTC
+import Synchronization
 
-/// A receive-only SDP direction controls network traffic. A dedicated output device
-/// also keeps WebRTC's duplex voice processing unit away from the microphone.
-/// WebRTC serializes the device callbacks on its audio device thread.
+/// Codex needs continuous incoming audio frames to play the preview. Drive
+/// synthetic silence from the output clock without ever opening an input node.
 final class PreviewAudioDevice: NSObject, RTCAudioDevice {
+    private let sending = Atomic<Bool>(false)
     private var delegate: RTCAudioDeviceDelegate?
     private var engine: AVAudioEngine?
     private let failed: () -> Void
@@ -30,7 +31,7 @@ final class PreviewAudioDevice: NSObject, RTCAudioDevice {
 
     func startPlayout() -> Bool {
         if isPlaying { return true }
-        guard let pull = delegate?.getPlayoutData,
+        guard let pull = delegate?.getPlayoutData, let send = delegate?.deliverRecordedData,
               let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: deviceOutputSampleRate,
                                       channels: 1, interleaved: true),
               let output = AVAudioFormat(standardFormatWithSampleRate: deviceOutputSampleRate, channels: 1)
@@ -38,7 +39,15 @@ final class PreviewAudioDevice: NSObject, RTCAudioDevice {
             failed()
             return false
         }
-        let source = AVAudioSourceNode(format: pcm) { silent, timestamp, frames, buffers in
+        let source = AVAudioSourceNode(format: pcm) { [weak self] silent, timestamp, frames, buffers in
+            // Both sides use mono Int16 at 48 kHz. Clear the scratch space
+            // before sending, then let WebRTC fill it with remote audio.
+            if let self, self.isRecording {
+                guard Self.clearForPreview(buffers, frames: frames) else { return kAudio_ParamError }
+                var inputFlags = AudioUnitRenderActionFlags()
+                let result = send(&inputFlags, timestamp, 0, frames, buffers, nil, nil)
+                guard result == noErr else { return result }
+            }
             var flags = AudioUnitRenderActionFlags()
             let status = pull(&flags, timestamp, 0, frames, buffers)
             silent.pointee = ObjCBool(flags.contains(.unitRenderAction_OutputIsSilence))
@@ -64,19 +73,36 @@ final class PreviewAudioDevice: NSObject, RTCAudioDevice {
     }
 
     func terminateDevice() -> Bool {
+        _ = stopRecording()
         _ = stopPlayout()
         delegate = nil
         return true
     }
 
-    // WebRTC queries both sets of formats even for a playback-only device.
-    let deviceInputSampleRate = 48_000.0
-    let inputIOBufferDuration = 0.01
+    static func clearForPreview(_ buffers: UnsafeMutablePointer<AudioBufferList>, frames: UInt32) -> Bool {
+        let bytes = Int(frames) * MemoryLayout<Int16>.stride
+        guard buffers.pointee.mNumberBuffers == 1,
+              buffers.pointee.mBuffers.mNumberChannels == 1,
+              Int(buffers.pointee.mBuffers.mDataByteSize) == bytes,
+              let data = buffers.pointee.mBuffers.mData else { return false }
+        memset(data, 0, bytes)
+        return true
+    }
+
+    var deviceInputSampleRate: Double { deviceOutputSampleRate }
+    var inputIOBufferDuration: TimeInterval { outputIOBufferDuration }
     let inputNumberOfChannels = 1
     let inputLatency = 0.0
-    let isRecordingInitialized = false
-    let isRecording = false
-    func initializeRecording() -> Bool { false }
-    func startRecording() -> Bool { false }
-    func stopRecording() -> Bool { true }
+    var isRecordingInitialized: Bool { isInitialized }
+    var isRecording: Bool { sending.load(ordering: .relaxed) }
+    func initializeRecording() -> Bool { isInitialized }
+    func startRecording() -> Bool {
+        guard isInitialized else { return false }
+        sending.store(true, ordering: .relaxed)
+        return true
+    }
+    func stopRecording() -> Bool {
+        sending.store(false, ordering: .relaxed)
+        return true
+    }
 }

@@ -247,7 +247,7 @@ export class VoiceSessionManager implements VoiceSessions {
             codexVoice: voice,
             tools: [],
             instructions:
-              "Reste silencieux. Lis uniquement la phrase envoyée par le serveur. Ne lance aucune action.",
+              "Lis à voix haute uniquement la phrase envoyée par le serveur, en français, sans rien ajouter. Ne lance aucune action.",
           },
           (event) => {
             if (event.type !== "closed") return;
