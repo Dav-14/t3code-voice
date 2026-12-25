@@ -152,6 +152,16 @@ has [separate retention](#private-transcript-archive).
 During a session the companion answers the voice model's tools from T3's state:
 
 - `list_projects`;
+- `list_skills` reads enabled skill names and short descriptions from T3
+  (`tools.list`) in pages of 20. It uses the project and provider selected
+  for a launch, or the followed thread for a reply. The voice model can
+  suggest one relevant skill by name in `start_task` or `send_message`.
+  The companion checks availability before dispatch and again after any
+  confirmation. A stale selection stops the action. If discovery fails,
+  ordinary requests still work without a suggestion. The target agent
+  enforces implicit-use rules. T3 0.1.17 omits `userInvocationOnly`, so
+  Voice sends a plain suggestion and never invokes a slash command.
+  Brain searches rely on the target agent’s configured retrieval tools;
 - `get_activity` with `scope` `running`, `today` (the device's calendar day) or `finished`
   (the last 24 hours): the 10 latest tasks and the `total`;
 - `start_task` starts a T3 thread at once and follows it under a short French spoken name

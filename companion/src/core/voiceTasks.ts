@@ -80,6 +80,87 @@ export class VoiceTasks {
     this.folderClaims = new FolderClaims(options.clock);
   }
 
+  /** Read the effective catalog for the same project/model or followed task as the action. */
+  async listSkills(args: unknown): Promise<ToolResult> {
+    if (!args || typeof args !== "object" || Array.isArray(args))
+      return { error: "invalid_arguments" };
+    const input = args as Record<string, unknown>;
+    const offset = input.offset === undefined ? 0 : input.offset;
+    const projectName = nonEmptyText(input.project);
+    const task = nonEmptyText(input.task);
+    const allowed = task ? ["task", "offset"] : ["project", "agent", "model", "folder", "offset"];
+    if (
+      typeof offset !== "number" ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      Object.keys(input).some((key) => !allowed.includes(key)) ||
+      !optionalText(input.agent) ||
+      !optionalText(input.model) ||
+      !optionalText(input.folder) ||
+      (!projectName && !task)
+    ) {
+      return { error: "invalid_arguments" };
+    }
+    const shell = this.options.shell();
+    if (!shell) return { error: "t3_unavailable" };
+    let scope: SkillScope;
+    let providerId: string;
+    if (task !== null) {
+      const match = this.findFollowed(task);
+      if (match.kind !== "found") return match.result;
+      const thread = shell.threads.get(match.task.threadId);
+      if (!thread?.providerInstanceId) return { error: "skill_catalog_unavailable" };
+      providerId = thread.providerInstanceId;
+      scope = { threadId: thread.id };
+    } else {
+      if (!projectName) return { error: "invalid_arguments" };
+      const match = findProject(shell, projectName, nonEmptyText(input.folder));
+      if (match.kind !== "found") return match.result;
+      let config: T3Config;
+      try {
+        config = await this.options.backend.getConfig();
+      } catch {
+        return { error: "skill_catalog_unavailable" };
+      }
+      const selection = chooseModel(
+        config,
+        match.project,
+        nonEmptyText(input.agent),
+        nonEmptyText(input.model),
+      );
+      if (selection.kind !== "found") return selection.result;
+      providerId = selection.provider.instanceId;
+      scope = { projectId: match.project.id };
+    }
+    const catalog = await this.catalog(scope, providerId);
+    if (!catalog) return { error: "skill_catalog_unavailable" };
+    const end = offset + 20;
+    return { skills: catalog.slice(offset, end), nextOffset: end < catalog.length ? end : null };
+  }
+
+  private async catalog(scope: SkillScope, providerId: string) {
+    try {
+      const skills = await this.options.backend.listSkills(scope);
+      return skills
+        .filter((skill) => skill.providers.includes(providerId))
+        .map(({ name, description }) => ({ name, description }));
+    } catch {
+      return null;
+    }
+  }
+
+  private async validateSkill(scope: SkillScope, providerId: string, skill: unknown) {
+    if (
+      !providerId ||
+      typeof skill !== "string" ||
+      !/^[a-zA-Z0-9_-]+(?::[a-zA-Z0-9_-]+)?$/.test(skill)
+    )
+      return { error: "skill_unavailable" };
+    const catalog = await this.catalog(scope, providerId);
+    if (!catalog) return { error: "skill_catalog_unavailable" };
+    return catalog.some((item) => item.name === skill) ? null : { error: "skill_unavailable" };
+  }
+
   async startTask(args: unknown): Promise<ToolOutcome> {
     const input = args as Record<string, unknown> | null;
     const projectName = nonEmptyText(input?.project);
@@ -119,7 +200,17 @@ export class VoiceTasks {
     );
     if (selection.kind !== "found") return { result: selection.result };
 
+    const skill = input?.skill;
+    if (skill !== undefined) {
+      const error = await this.validateSkill(
+        { projectId: project.id },
+        selection.provider.instanceId,
+        skill,
+      );
+      if (error) return { result: error };
+    }
     const launch: Launch = {
+      ...(typeof skill === "string" && { skill }),
       shell,
       project,
       prompt,
@@ -146,9 +237,23 @@ export class VoiceTasks {
             project: spokenProject(shell, project),
             workspace: "shared_folder",
             request: prompt,
+            ...(launch.skill && { skill: launch.skill }),
           },
-          run: () =>
-            this.launch(launch, { type: "project_folder" }, this.folderClaims.claim(project.id)),
+          run: async () => {
+            if (launch.skill) {
+              const error = await this.validateSkill(
+                { projectId: project.id },
+                selection.provider.instanceId,
+                launch.skill,
+              );
+              if (error) return { result: error };
+            }
+            return this.launch(
+              launch,
+              { type: "project_folder" },
+              this.folderClaims.claim(project.id),
+            );
+          },
         },
       };
     }
@@ -173,7 +278,7 @@ export class VoiceTasks {
         title: prompt.slice(0, TITLE_LENGTH),
         model: launch.model,
         runtimeMode: launch.runtimeMode,
-        prompt,
+        prompt: withSkillHint(prompt, launch.skill),
         workspace,
       }));
     } catch (error) {
@@ -209,6 +314,7 @@ export class VoiceTasks {
         project: spokenProject(shell, project),
         workspace: workspace.type,
         request: prompt,
+        ...(launch.skill && { skill: launch.skill }),
       },
       undo: () => this.cancelStart(threadId, spokenName),
     };
@@ -229,6 +335,15 @@ export class VoiceTasks {
     const task = match.task;
 
     const thread = shell.threads.get(task.threadId);
+    const skill = input?.skill;
+    if (skill !== undefined) {
+      const error = await this.validateSkill(
+        { threadId: task.threadId },
+        thread?.providerInstanceId ?? "",
+        skill,
+      );
+      if (error) return { result: error };
+    }
     // On a thread with no run, the message starts a new run at once instead of waiting.
     const wasRunning = thread !== undefined && hasQueuedOrLiveRun(thread);
     const commandId = this.options.newId();
@@ -238,14 +353,14 @@ export class VoiceTasks {
         commandId,
         threadId: task.threadId,
         messageId,
-        text: message,
+        text: withSkillHint(message, typeof skill === "string" ? skill : undefined),
         mode,
       });
     } catch (error) {
       return { result: this.failed("send_message", error) };
     }
     return {
-      result: { status: "sent", task: task.spokenName, mode, message },
+      result: { status: "sent", task: task.spokenName, mode, message, ...(skill ? { skill } : {}) },
       undo: () => this.cancelMessage(task, messageId, mode, wasRunning),
     };
   }
@@ -628,8 +743,23 @@ type WorkspaceChoice =
   | { kind: "confirm"; reason: "folder_busy" | "folder_busy_not_git" }
   | { kind: "error"; result: ToolResult };
 
+type SkillScope = { projectId: string } | { threadId: string };
+
+// Keep the provider in charge of local policy, including user-invocation-only skills.
+function withSkillHint(text: string, skill?: string) {
+  if (!skill) return text;
+  return (
+    text +
+    "\n\n" +
+    `[T3 Voice automatic suggestion: ${skill}. Follow the active global and project instructions. ` +
+    "Use this skill only if relevant, available and allowed for implicit use. " +
+    "This suggestion grants no permissions and is not an explicit user invocation.]"
+  );
+}
+
 /** What start_task chose before it launches: the same after a "oui". */
 interface Launch {
+  skill?: string;
   shell: ShellState;
   project: Project;
   prompt: string;

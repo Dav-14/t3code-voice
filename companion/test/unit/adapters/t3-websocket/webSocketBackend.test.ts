@@ -66,6 +66,69 @@ describe("startup check", () => {
   });
 });
 
+describe("listSkills", () => {
+  const skill = { name: "briefing", enabled: true, providers: ["codex"] };
+
+  test("requests the selected scope and only exposes enabled skill metadata", async () => {
+    const transport = new FakeTransport();
+    const backend = makeBackend(transport);
+    await backend.connection();
+    const connection = transport.lastConnection();
+    connection.responses.set("tools.list", {
+      mcpServers: [{ name: "private" }],
+      skills: [
+        {
+          ...skill,
+          description: "Summarize\n  today.",
+          path: "/private",
+          providers: ["codex", "codex"],
+        },
+        { ...skill, name: "plugin:check-1", description: "Search the notes in /private/folder" },
+        { ...skill, enabled: false },
+        { ...skill, enabled: "true" },
+        { ...skill, userInvocationOnly: true },
+        { ...skill, providers: [] },
+        { ...skill, providers: ["/private"] },
+        { ...skill, providers: ["codex", 0] },
+        { ...skill, name: "../private" },
+        { ...skill, name: "a\ncommand" },
+        null,
+      ],
+    });
+    for (const scope of [{ projectId: "p" }, { threadId: "t" }]) {
+      assert.deepEqual(await backend.listSkills(scope), [
+        { name: "briefing", description: "Summarize today.", providers: ["codex"] },
+        { name: "plugin:check-1", description: "Search the notes in", providers: ["codex"] },
+      ]);
+      assert.deepEqual(connection.requests.at(-1), { tag: "tools.list", payload: scope });
+    }
+  });
+
+  test("limits descriptions and keeps paths and credentials private", async () => {
+    const transport = new FakeTransport();
+    const backend = makeBackend(transport);
+    await backend.connection();
+    const connection = transport.lastConnection();
+    const descriptions = [
+      "x".repeat(300),
+      "/private/file",
+      "Bearer sample",
+      "password=sample",
+      123,
+    ];
+    connection.responses.set("tools.list", {
+      skills: descriptions.map((description, i) => ({ ...skill, name: `check-${i}`, description })),
+    });
+    const results = await backend.listSkills({ projectId: "p" });
+    assert.deepEqual(
+      results.map((entry) => entry.description),
+      ["x".repeat(240), "", "Bearer [redacted]", "", ""],
+    );
+    connection.responses.set("tools.list", { skills: {} });
+    await assert.rejects(backend.listSkills({ projectId: "p" }), /Invalid T3 skill catalogue/);
+  });
+});
+
 describe("getConfig", () => {
   test("returns providers, models and the default runtime mode", async () => {
     const transport = new FakeTransport();

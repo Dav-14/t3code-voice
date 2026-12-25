@@ -19,6 +19,7 @@ import type {
   TaskSummary,
 } from "../../src/ports/summarizer.ts";
 import {
+  type AgentSkill,
   type LaunchThreadRequest,
   type Project,
   type ReadThreadOptions,
@@ -138,6 +139,13 @@ export class FakeT3Backend implements T3Backend {
   }
   async getConfig(): Promise<T3Config> {
     return this.config;
+  }
+  skills: AgentSkill[] | Error = [];
+  readonly skillRequests: Array<{ projectId: string } | { threadId: string }> = [];
+  async listSkills(scope: { projectId: string } | { threadId: string }): Promise<AgentSkill[]> {
+    this.skillRequests.push(scope);
+    if (this.skills instanceof Error) throw this.skills;
+    return this.skills;
   }
   async inspectRepository(path: string): Promise<RepositoryInfo> {
     return this.repositories.get(path) ?? { isGitRepository: true, defaultBranch: "main" };

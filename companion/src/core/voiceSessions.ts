@@ -757,6 +757,8 @@ export class VoiceSessionManager implements VoiceSessions {
     const shell = this.options.shell();
     const { tasks } = this.options;
     switch (name) {
+      case "list_skills":
+        return tasks.listSkills(args);
       case "start_task":
         return this.act(session, name, args, () => tasks.startTask(args));
       case "interrupt_task":

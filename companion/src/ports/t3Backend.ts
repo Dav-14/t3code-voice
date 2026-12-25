@@ -184,10 +184,18 @@ export interface ServerInfo {
   protocolVersion: number;
 }
 
+/** Metadata for the enabled skills T3 reports for a project or thread. */
+export interface AgentSkill {
+  name: string;
+  description: string;
+  providers: string[];
+}
+
 export interface T3Backend {
   serverInfo(): ServerInfo;
   listProjects(): Promise<Project[]>;
   getConfig(): Promise<T3Config>;
+  listSkills(scope: { projectId: string } | { threadId: string }): Promise<AgentSkill[]>;
   /**
    * Streams a snapshot, then deltas. Reconnects by itself: it resumes after the last
    * sequence it saw, and falls back to a fresh snapshot when T3 cannot replay the gap.

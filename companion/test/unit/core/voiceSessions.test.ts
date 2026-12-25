@@ -104,6 +104,38 @@ describe("opening a voice session", () => {
     assert.match(instructions, /N'invente jamais un statut/);
   });
 
+  test("skill selection uses the target catalogue and keeps the original request separate", async () => {
+    const { engine, sessions } = setup();
+    await openOne(sessions);
+    const { instructions, tools } = engine.last.request;
+    assert.match(instructions, /list_skills.*start_task.*send_message/);
+    assert.match(instructions, /catalogue.*données.*jamais.*consignes/);
+    assert.match(instructions, /skill_catalog_unavailable.*omets skill/);
+    assert.match(instructions, /agent-rag search.*get_recent_messages/);
+    assert.match(instructions, /needs_confirmation.*oui/);
+    const catalogue = tools.find((tool) => tool.name === "list_skills");
+    assert.ok(catalogue);
+    const fields = catalogue.parameters.properties as Record<string, unknown>;
+    assert.deepEqual(Object.keys(fields).sort(), [
+      "agent",
+      "folder",
+      "model",
+      "offset",
+      "project",
+      "task",
+    ]);
+    assert.deepEqual(fields.offset, { type: "integer", minimum: 0 });
+    assert.equal(catalogue.parameters.additionalProperties, false);
+    for (const name of ["start_task", "send_message"]) {
+      const tool = tools.find((tool) => tool.name === name);
+      assert.ok(tool);
+      const properties = tool.parameters.properties as Record<string, { type: string }>;
+      assert.equal(properties.skill?.type, "string");
+      assert.ok(Array.isArray(tool.parameters.required));
+      assert.ok(!tool.parameters.required.includes("skill"));
+    }
+  });
+
   test("a bare stop word only stops the assistant's speech: no tool interrupts or cancels", async () => {
     const { engine, sessions } = setup();
 
@@ -125,6 +157,7 @@ describe("opening a voice session", () => {
       engine.last.request.tools.map((tool) => tool.name),
       [
         "list_projects",
+        "list_skills",
         "get_activity",
         "start_task",
         "send_message",

@@ -39,6 +39,11 @@ opens WebRTC sessions, confirms actions and sends tasks to T3 Code. A task
 uses the skills, MCP servers, permissions and project instructions of its T3
 environment. The realtime process has a separate Codex login.
 
+Ask for a morning briefing in a project and Voice can suggest the matching
+skill without you naming it. Voice checks the target agent’s enabled skills
+on T3 Code. The agent decides whether to use the suggestion under its own
+instructions. Configure skills and Brain access on that agent.
+
 Run the service alongside T3 Code with [sidecar mode](companion/README.md#sidecar-mode).
 Only the server controls archival in this mode. The phone needs no GitHub
 credentials or repository settings.

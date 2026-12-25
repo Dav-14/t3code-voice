@@ -6,7 +6,7 @@
 //   T3_BIN=/path/to/t3 npm run test:integration
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -366,6 +366,26 @@ describe("T3Backend WebSocket adapter against a real T3", {
     assert.ok(lines.includes("Projects (5):"), lines.join("\n"));
     assert.ok(lines.some((line) => line.startsWith("  - alpha  ")));
     assert.ok(lines.includes("Running threads (0):"), lines.join("\n"));
+  });
+  test("tools.list finds a project skill with the ordinary Voice pairing", async () => {
+    const backend = await connect();
+    try {
+      const fixture = join(server.root, "projects", "catalogue", ".claude", "skills", "briefing");
+      await mkdir(fixture, { recursive: true });
+      await writeFile(
+        join(fixture, "SKILL.md"),
+        "---\nname: briefing\ndescription: Summarize today.\n---\nPrivate instructions.\n",
+      );
+      await server.addProject("catalogue");
+      const project = (await backend.listProjects()).find((p) => p.title === "catalogue");
+      assert.ok(project);
+      const skills = await backend.listSkills({ projectId: project.id });
+      const skill = skills.find((entry) => entry.name === "briefing");
+      assert.equal(skill?.description, "Summarize today.");
+      assert.ok(skill?.providers.includes("claudeAgent"));
+    } finally {
+      backend.close();
+    }
   });
 });
 

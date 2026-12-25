@@ -2,6 +2,7 @@
 // short-lived `wsTicket` per socket.
 
 import {
+  type AgentSkill,
   type LaunchThreadRequest,
   type Project,
   type ReadThreadOptions,
@@ -38,6 +39,7 @@ import {
 import {
   runOfMessage,
   runsToStop,
+  toAgentSkills,
   toConfig,
   toLaunchThreadInput,
   toMessageDispatch,
@@ -49,6 +51,7 @@ import {
 
 const METHODS = {
   getConfig: "server.getConfig",
+  listSkills: "tools.list",
   subscribeShell: "orchestration.subscribeShell",
   listRefs: "vcs.listRefs",
   launchThread: "orchestration.launchThread",
@@ -126,6 +129,12 @@ export class WebSocketT3Backend implements T3Backend {
     const connection = await this.connection();
     const answer = connection.request(METHODS.getConfig, {});
     return toConfig(await withTimeout(answer, "its configuration"));
+  }
+
+  async listSkills(scope: { projectId: string } | { threadId: string }): Promise<AgentSkill[]> {
+    const target =
+      "threadId" in scope ? { threadId: scope.threadId } : { projectId: scope.projectId };
+    return toAgentSkills(await this.call(METHODS.listSkills, target, "the skill catalogue"));
   }
 
   async listProjects(): Promise<Project[]> {
