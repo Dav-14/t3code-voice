@@ -72,10 +72,9 @@ companion/src/
 
 ## Workflow
 
-- `/implement` from a ticket, `/tdd` at the spec's seams (#15, *Testing Decisions*), PR as
-  a draft, then `/review-loop`.
-- Prose an agent will act on (issue, spec, PR body, ADR) is written with
-  `/technical-writing`.
-- Skills come from the repos in `skills-lock.json`, installed under `.agents/skills/`
-  (symlinked into `.claude/skills/`). Never edit one here: change it in its own repo, then
-  `npx skills update -p -y <skills>`. Their settings: `docs/agents/skills-settings.yml`.
+- Use the skills available from the agent's configured environment. Keep shared
+  skills outside the project checkout. The project owns this file and the
+  CLAUDE.md entry point.
+- Start from the ticket and test at the seams in #15 (Testing Decisions).
+  Open pull requests as drafts when requested. Review before merging.
+- Write issues, specs, pull requests and decisions in plain English.
