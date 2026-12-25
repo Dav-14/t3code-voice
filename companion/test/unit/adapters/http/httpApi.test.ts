@@ -7,13 +7,15 @@ import { revokeDevice } from "../../../../src/adapters/cli/devices.ts";
 import { OpaqueTokenAuth } from "../../../../src/adapters/device-auth/opaqueTokenAuth.ts";
 import { type HttpApiOptions, startHttpApi } from "../../../../src/adapters/http/httpApi.ts";
 import { DevicePairing, openPairingWindow } from "../../../../src/core/pairing.ts";
+import { VoicePreferences } from "../../../../src/core/voicePreferences.ts";
 import { VoiceSessionManager } from "../../../../src/core/voiceSessions.ts";
-import { DEFAULT_SESSION_LIMITS } from "../../../../src/ports/configStore.ts";
+import { DEFAULT_SESSION_LIMITS, DEFAULT_VOICE } from "../../../../src/ports/configStore.ts";
 import type { PairedDevice } from "../../../../src/ports/deviceAuth.ts";
 import { pairedDevice } from "../../builders.ts";
 import {
   FakeClock,
   FakeDeviceAuth,
+  FakePlanQuota,
   FakeVoiceEngine,
   InMemoryConfigStore,
   InMemoryTaskRegistry,
@@ -25,12 +27,21 @@ import {
 // token, and answers 401 the same way while no pairing window is open.
 const ROUTES: Array<[string, string]> = [
   ["POST", "/pair"],
+  ["POST", "/voice-preview"],
+  ["POST", "/voice-preview/s1/play"],
+  ["DELETE", "/voice-preview/s1"],
   ["POST", "/sessions"],
   ["POST", "/sessions/s1/events"],
   ["DELETE", "/sessions/s1"],
   ["PUT", "/devices/me/push"],
   ["POST", "/requests/r1/respond"],
   ["GET", "/activity"],
+  ["GET", "/transcripts"],
+  ["GET", "/transcripts/s1"],
+  ["DELETE", "/transcripts/s1"],
+  ["POST", "/transcripts/s1/export"],
+  ["GET", "/voice-settings"],
+  ["PUT", "/voice-settings"],
 ];
 
 let stopServer: (() => Promise<void>) | null = null;
@@ -42,6 +53,14 @@ afterEach(async () => {
 
 async function startApi(options: Partial<HttpApiOptions> = {}): Promise<string> {
   const api = await startHttpApi({
+    preferences: new VoicePreferences(
+      Object.assign(new InMemoryConfigStore(), {
+        devices: [pairedDevice(), pairedDevice({ id: "d2" })],
+      }),
+      DEFAULT_VOICE,
+      async () => [],
+      async () => [],
+    ),
     host: "127.0.0.1",
     port: 0,
     auth: new FakeDeviceAuth(),
@@ -562,13 +581,21 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
   // A real WebRTC offer is a few kilobytes: bigger than the other routes' body limit.
   const OFFER = `v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n${"a=candidate:1 1 udp 1 192.0.2.1 9 typ host\r\n".repeat(150)}`;
 
-  function voiceApi(limits = DEFAULT_SESSION_LIMITS) {
+  function voiceApi(limits = DEFAULT_SESSION_LIMITS, previewEngine?: FakeVoiceEngine) {
     const engine = new FakeVoiceEngine();
     const auth = new FakeDeviceAuth();
     auth.addDevice("phone-1", { id: "d1", name: "iPhone" });
     auth.addDevice("phone-2", { id: "d2", name: "iPad" });
     const voiceSessions = new VoiceSessionManager({
       engine,
+      plan: previewEngine
+        ? {
+            engine: previewEngine,
+            listVoices: async () => ["rose"],
+            quota: new FakePlanQuota(),
+            minPercentLeft: 20,
+          }
+        : undefined,
       shell: () => null,
       announcements: unusedAnnouncements(),
       registry: new InMemoryTaskRegistry(),
@@ -587,6 +614,186 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: typeof body === "string" ? body : JSON.stringify(body),
     });
+
+  test("preview accepts only receive-only audio and an announced voice, and is device-scoped", async () => {
+    const plan = new FakeVoiceEngine({ billing: "plan_quota" });
+    const { auth, voiceSessions } = voiceApi(DEFAULT_SESSION_LIMITS, plan);
+    const url = await startApi({ auth, voiceSessions });
+    const call = (path: string, method: string, body?: unknown, token = "phone-1") =>
+      fetch(`${url}/voice-preview${path}`, {
+        method,
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      });
+    const sdp = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=recvonly\r\n";
+    for (const invalid of [
+      "v=0",
+      `${sdp}a=sendrecv\r\n`,
+      `${sdp}m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n`,
+      sdp.replace("recvonly", "sendonly"),
+      sdp.replace("audio", "video"),
+    ]) {
+      assert.equal((await call("", "POST", { sdp: invalid, voice: "rose" })).status, 400);
+    }
+    assert.equal((await call("", "POST", { sdp, voice: "unknown" })).status, 400);
+    assert.equal((await call("", "POST", { sdp, voice: "", text: "other" })).status, 400);
+    assert.equal(plan.sessions.length, 0);
+    const response = await call("", "POST", { sdp, voice: "rose" });
+    assert.equal(response.status, 201);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const result = (await response.json()) as { sessionId: string; sdp: string };
+    assert.equal(result.sdp, `answer to ${sdp}`);
+    const path = `/${result.sessionId}`;
+    assert.equal((await call("", "POST", { sdp, voice: "" })).status, 409);
+    assert.equal((await call(`${path}/play`, "POST", undefined, "phone-2")).status, 404);
+    assert.equal((await call(`${path}/play`, "POST", { text: "other" })).status, 400);
+    assert.equal((await call(path, "DELETE", undefined, "phone-2")).status, 404);
+    assert.deepEqual(plan.last.spoken, []);
+    assert.equal((await call(`${path}/play`, "POST")).status, 204);
+    assert.equal((await call(`${path}/play`, "POST")).status, 204);
+    assert.equal(plan.last.spoken.length, 1);
+    assert.equal((await call(path, "DELETE")).status, 204);
+    assert.equal(plan.last.closed, true);
+    assert.equal((await call(path, "DELETE")).status, 404);
+    plan.failNextOpen = true;
+    assert.equal((await call("", "POST", { sdp, voice: "" })).status, 503);
+  });
+
+  test("only the paired phone's next conversation uses its saved style and reasoning", async () => {
+    const { engine, auth, voiceSessions } = voiceApi();
+    const store = new InMemoryConfigStore();
+    store.devices = [pairedDevice(), pairedDevice({ id: "d2" })];
+    const preferences = new VoicePreferences(
+      store,
+      DEFAULT_VOICE,
+      async () => [{ model: "other", efforts: ["high"] }],
+      async () => ["sample"],
+    );
+    const url = await startApi({ auth, voiceSessions, preferences });
+    const path = `${url}/voice-settings`;
+    const headers = { authorization: "Bearer phone-1" };
+    const get = async () =>
+      (await fetch(path, { headers })).json() as Promise<{ settings: object; defaults: object }>;
+    const put = async (value: object) =>
+      fetch(path, { method: "PUT", headers, body: JSON.stringify(value) });
+    const { defaults } = await get();
+    await openSession(url, { sdp: OFFER });
+    const first = engine.last;
+    const custom = {
+      verbosity: "detailed",
+      instructions: "Appelle-moi Jo.",
+      codexModel: "other",
+      codexReasoningEffort: "high",
+      codexVoice: "sample",
+    };
+    assert.equal((await put(custom)).status, 204);
+    assert.deepEqual((await get()).settings, custom);
+    assert.doesNotMatch(first.request.instructions, /Appelle-moi Jo/);
+    await openSession(url, { sdp: OFFER });
+    assert.match(engine.last.request.instructions, /Appelle-moi Jo/);
+    assert.match(engine.last.request.instructions, /needs_confirmation/);
+    assert.match(engine.last.request.instructions, /read_back/);
+    assert.equal(engine.last.request.codexModel, "other");
+    assert.equal(engine.last.request.codexVoice, "sample");
+    assert.equal(engine.last.request.codexReasoningEffort, "high");
+    await openSession(url, { sdp: OFFER }, "phone-2");
+    assert.doesNotMatch(engine.last.request.instructions, /Appelle-moi Jo/);
+    assert.equal(engine.last.request.codexModel, DEFAULT_VOICE.codexModel);
+    assert.equal((await put(defaults)).status, 204);
+    assert.deepEqual((await get()).settings, defaults);
+  });
+
+  test("only the paired device can list, read and erase its assistant replies", async () => {
+    const { auth, voiceSessions, engine } = voiceApi();
+    const url = await startApi({ auth, voiceSessions });
+    const result = await openSession(url, { sdp: OFFER });
+    const { sessionId } = (await result.json()) as { sessionId: string };
+    engine.last.emit({ type: "speech", speaker: "user", text: "A question" });
+    engine.last.emit({ type: "speech", speaker: "assistant", text: "An answer" });
+    await voiceSessions.close("d1", sessionId);
+    const history = async (phone: string, suffix = "", method = "GET") => {
+      const response = await fetch(`${url}/transcripts${suffix}`, {
+        method,
+        headers: { authorization: `Bearer ${phone}` },
+      });
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      return response;
+    };
+    const detail = `/${sessionId}`;
+    const item = { id: sessionId, startedAt: "2026-10-26T10:00:00.000Z", truncated: false };
+    assert.deepEqual(await (await history("phone-1")).json(), { transcripts: [item] });
+    assert.deepEqual(await (await history("phone-2")).json(), { transcripts: [] });
+    assert.equal((await history("phone-2", detail)).status, 404);
+    assert.equal((await history("phone-2", detail, "DELETE")).status, 404);
+    assert.deepEqual(await (await history("phone-1", detail)).json(), {
+      ...item,
+      exportAvailable: false,
+      text: "An answer",
+    });
+    assert.equal((await history("phone-1", `${detail}/export`, "POST")).status, 503);
+    assert.equal((await history("phone-1", detail, "DELETE")).status, 204);
+    assert.equal((await history("phone-1", detail)).status, 404);
+    assert.deepEqual(await (await history("phone-1")).json(), { transcripts: [] });
+  });
+
+  test("only the owner can explicitly export a closed session and cannot supply the destination", async () => {
+    const { auth, voiceSessions, engine } = voiceApi();
+    const archived: unknown[] = [];
+    const logs: string[] = [];
+    const url = await startApi({
+      auth,
+      voiceSessions,
+      log: (line) => logs.push(line),
+      transcriptArchive: {
+        async save(transcript, stillPresent) {
+          archived.push(transcript);
+          if (archived.length === 2) return "conflict";
+          if (archived.length === 3) throw new Error("this private text must not be logged");
+          if (archived.length === 4) voiceSessions.deleteTranscript("d1", transcript.id);
+          return stillPresent() ? "saved" : "gone";
+        },
+      },
+    });
+    const { sessionId } = (await (await openSession(url, { sdp: OFFER })).json()) as {
+      sessionId: string;
+    };
+    const detail = `${url}/transcripts/${sessionId}`;
+    const archive = async (phone = "phone-1", body?: string) => {
+      const result = await fetch(`${detail}/export`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${phone}` },
+        body,
+      });
+      if (result.status !== 401) assert.equal(result.headers.get("cache-control"), "no-store");
+      return result.status;
+    };
+    engine.last.emit({ type: "speech", speaker: "user", text: "A question" });
+    engine.last.emit({ type: "speech", speaker: "assistant", text: "Une réponse." });
+    assert.equal(await archive(), 404);
+    await voiceSessions.close("d1", sessionId);
+    const response = await fetch(detail, { headers: { authorization: "Bearer phone-1" } });
+    assert.equal(((await response.json()) as { exportAvailable: boolean }).exportAvailable, true);
+    assert.equal(await archive("phone-2"), 404);
+    assert.equal(await archive("phone-1", JSON.stringify({ destination: "other" })), 400);
+    assert.deepEqual(archived, []);
+    assert.equal(await archive(), 204);
+    assert.deepEqual(archived, [
+      {
+        id: sessionId,
+        startedAt: "2026-10-26T10:00:00.000Z",
+        truncated: false,
+        text: "Une réponse.",
+      },
+    ]);
+    assert.equal(await archive(), 409);
+    assert.equal(await archive(), 503);
+    assert.doesNotMatch(logs.join(" "), /private text|réponse|question/);
+    assert.equal(await archive(), 404);
+    assert.equal(await archive(), 404);
+    auth.revoke("phone-1");
+    assert.equal(await archive(), 401);
+    assert.equal(archived.length, 4);
+  });
 
   test("an SDP offer gets the engine's SDP answer and a session id, not cached", async () => {
     const { engine, auth, voiceSessions } = voiceApi();
@@ -726,5 +933,49 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
     assert.equal((await openSession(url, { sdp: OFFER })).status, 201);
     assert.equal((await openSession(url, { sdp: OFFER })).status, 429);
     assert.equal(engine.sessions.length, 2);
+  });
+});
+
+describe("voice settings validation", () => {
+  test("invalid overrides leave saved settings intact, even with no Codex catalog", async () => {
+    const store = new InMemoryConfigStore();
+    store.devices = [pairedDevice()];
+    const auth = new FakeDeviceAuth();
+    auth.addDevice("phone", { id: "d1", name: "phone" });
+    const offline = async (): Promise<never> => {
+      throw new Error("offline");
+    };
+    const preferences = new VoicePreferences(store, DEFAULT_VOICE, offline, offline);
+    const path = `${await startApi({ auth, preferences })}/voice-settings`;
+    const headers = { authorization: "Bearer phone" };
+    const get = () => fetch(path, { headers });
+    const put = (settings: object) =>
+      fetch(path, { method: "PUT", headers, body: JSON.stringify(settings) });
+    const response = await get();
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const { settings, models, voices } = (await response.json()) as {
+      settings: object;
+      models: unknown[];
+      voices: unknown[];
+    };
+    assert.deepEqual(models, []);
+    assert.deepEqual(voices, []);
+    const valid = { ...settings, instructions: "🙂".repeat(600) };
+    assert.equal((await put(valid)).status, 204);
+    for (const override of [
+      { instructions: "🙂".repeat(601) },
+      { verbosity: "unknown" },
+      { codexVoice: "bogus" },
+      { codexModel: "not-listed" },
+      { codexReasoningEffort: "other" },
+      { deviceId: "d2" },
+      { instructions: null },
+    ]) {
+      assert.equal((await put({ ...settings, ...override })).status, 400);
+    }
+    assert.deepEqual(await preferences.current("d1"), valid);
+    assert.equal(await preferences.current("d2"), null);
+    await store.revokeDevice("d1", "2026-01-01");
+    assert.equal((await get()).status, 401);
   });
 });

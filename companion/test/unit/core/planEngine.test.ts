@@ -16,6 +16,7 @@ import {
   FakePushSender,
   FakeVoiceEngine,
   InMemoryTaskRegistry,
+  settle,
   unusedVoiceTasks,
 } from "../fakePorts.ts";
 
@@ -54,7 +55,12 @@ function setup({
   });
   const sessions = new VoiceSessionManager({
     engine: withApiEngine ? apiEngine : null,
-    plan: { engine: planEngine, quota: planQuota, minPercentLeft: 20 },
+    plan: {
+      listVoices: async () => ["rose"],
+      engine: planEngine,
+      quota: planQuota,
+      minPercentLeft: 20,
+    },
     shell: () => shell,
     tasks: unusedVoiceTasks(clock),
     announcements,
@@ -211,4 +217,100 @@ describe("the daily budget with a plan engine", () => {
     assert.equal(planEngine.last.closed, false);
     assert.deepEqual(planEngine.last.spoken, []);
   });
+});
+
+describe("Codex voice preview", () => {
+  test("waits for the phone and plays a single fixed sample, without history or project access", async () => {
+    const { sessions, planEngine, apiEngine, clock } = setup();
+    const result = await sessions.openPreview("d1", "offer", "rose");
+    assert.equal(result.status, "opened");
+    const { sessionId } = result;
+    const preview = planEngine.last;
+    assert.equal(preview.request.codexVoice, "rose");
+    assert.equal(preview.request.preview, true);
+    assert.deepEqual(preview.request.tools, []);
+    assert.doesNotMatch(preview.request.instructions, /Joombo/);
+    assert.deepEqual(preview.spoken, []);
+    assert.equal(await sessions.playPreview("d2", sessionId), "missing");
+    assert.equal(await sessions.closePreview("d2", sessionId), false);
+    assert.equal((await sessions.openPreview("d1", "other", "")).status, "busy");
+    assert.deepEqual(
+      await Promise.all([
+        sessions.playPreview("d1", sessionId),
+        sessions.playPreview("d1", sessionId),
+      ]),
+      ["played", "played"],
+    );
+    assert.deepEqual(preview.spoken, ["Bonjour, voici ma voix. Tu veux qu’on commence ?"]);
+    preview.emit({ type: "speech", speaker: "assistant", text: "Sample" });
+    clock.advance(14_999);
+    await settle();
+    assert.equal(preview.closed, false);
+    clock.advance(1);
+    await settle();
+    assert.equal(preview.closed, true);
+    assert.equal(await sessions.playPreview("d1", sessionId), "missing");
+    assert.deepEqual(sessions.transcripts("d1"), []);
+    assert.equal(apiEngine.sessions.length, 0);
+  });
+
+  test("rejects unavailable voices, low or unreadable quota and engine failure without API fallback", async () => {
+    const { sessions, planEngine, apiEngine, planQuota } = setup();
+    assert.equal((await sessions.openPreview("d1", "offer", "unknown")).status, "invalid_voice");
+    for (const reading of [quota(19), quota(80, true), "unreadable" as const]) {
+      planQuota.reading = reading;
+      assert.equal((await sessions.openPreview("d1", "offer", "")).status, "unavailable");
+    }
+    planQuota.reading = quota(20);
+    planEngine.failNextOpen = true;
+    assert.equal((await sessions.openPreview("d1", "offer", "")).status, "unavailable");
+    assert.equal(apiEngine.sessions.length + planEngine.sessions.length, 0);
+  });
+
+  test("a conversation takes priority and cannot be displaced by a preview", async () => {
+    const { sessions, open, planEngine } = setup();
+    const [preview, conversation] = await Promise.all([
+      sessions.openPreview("d1", "offer", ""),
+      open(),
+    ]);
+    assert.equal(preview.status, "opened");
+    assert.equal(conversation.status, "opened");
+    assert.equal(planEngine.sessions[0]?.closed, true);
+    assert.equal((await sessions.openPreview("d1", "offer", "")).status, "busy");
+    assert.equal(planEngine.last.closed, false);
+  });
+
+  test("failed playback, remote closure and shutdown release the preview", async () => {
+    const { sessions, planEngine, clock } = setup();
+    const preview = await sessions.openPreview("d1", "offer", "");
+    assert.equal(preview.status, "opened");
+    planEngine.last.speak = async () => {
+      throw new Error("failed");
+    };
+    assert.equal(await sessions.playPreview("d1", preview.sessionId), "failed");
+    assert.equal(planEngine.last.closed, true);
+    await sessions.openPreview("d1", "offer", "");
+    planEngine.last.emit({ type: "closed", reason: "failed" });
+    assert.equal((await sessions.openPreview("d1", "offer", "")).status, "opened");
+    await sessions.closeAll();
+    assert.equal(planEngine.last.closed, true);
+    assert.equal(clock.pendingTimers(), 0);
+    assert.equal((await sessions.openPreview("d1", "offer", "")).status, "unavailable");
+  });
+});
+
+test("shutdown while opening a preview closes the late answer", async () => {
+  const { planEngine, sessions, clock } = setup();
+  let release = () => {};
+  planEngine.answerGate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const opening = sessions.openPreview("d1", "offer", "");
+  await settle();
+  const stopping = sessions.closeAll();
+  release();
+  await stopping;
+  assert.equal((await opening).status, "unavailable");
+  assert.equal(planEngine.last.closed, true);
+  assert.equal(clock.pendingTimers(), 0);
 });

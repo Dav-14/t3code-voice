@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// Where a voice conversation is, from the user's point of view (spec #15, "Session state
@@ -61,7 +62,7 @@ enum SessionFailure: Equatable {
         case .microphoneDenied: "Autorise le micro dans Réglages > T3 Voice."
         case .unauthorized: "Le companion a refusé cet iPhone. Appaire-le de nouveau."
         case .limited: "Trop de requêtes. Réessaie dans un instant."
-        case .voiceUnavailable: "La voix est désactivée sur le companion : il n'a pas de clé OpenAI."
+        case .voiceUnavailable: "La voix est indisponible sur le compagnon. Vérifie la connexion et le quota de Codex."
         case .voiceEngineFailed: "OpenAI n'a pas ouvert la session. Réessaie dans un instant."
         case .budgetReached: "Le budget voix du jour est atteint. Réessaie demain."
         case .companionUnreachable: "Le companion ne répond pas."
@@ -98,6 +99,7 @@ enum VoiceCallError: Error {
 
 /// What the voice engine and the audio route report on the call.
 enum VoiceCallEvent: Equatable {
+    case previewConnected
     /// `session.started` on the data channel: the phone may talk.
     case sessionStarted
     /// `session.closed` on the data channel: the session ended on the voice engine's side.
@@ -110,13 +112,39 @@ enum VoiceCallEvent: Equatable {
     case headsetLost
     /// The user pressed the AirPods stem: iOS asks to mute or unmute.
     case headsetMuteChanged(muted: Bool)
+    case audioLevels(local: Double, remote: Double)
+    case assistantText(stream: TranscriptStream, delta: String, eventID: String?)
+    case speechBoundary
+
+    enum TranscriptStream { case live, realtime }
+
+    /// Keep spoken assistant text only. Never display tool arguments, input or other messages.
+    static func decode(_ data: Data) -> VoiceCallEvent? {
+        guard let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let type = message["type"] as? String else { return nil }
+        switch type {
+        case "session.started": return .sessionStarted
+        case "session.closed": return .sessionClosed
+        case "session.input_transcript.delta", "session.output_transcript.done",
+             "response.output_audio_transcript.done", "input_audio_buffer.speech_started":
+            return .speechBoundary
+        case "session.output_transcript.delta", "response.output_audio_transcript.delta":
+            guard let text = message["delta"] as? String, !text.isEmpty else { return nil }
+            return .assistantText(
+                stream: type == "session.output_transcript.delta" ? .live : .realtime,
+                delta: text,
+                eventID: message["event_id"] as? String
+            )
+        default: return nil
+        }
+    }
 }
 
 /// One WebRTC call to the voice engine, with the audio session. A new one for each session.
 @MainActor
 protocol VoiceCall: AnyObject {
-    /// Opens the microphone and returns the SDP offer, without waiting for full ICE gathering.
-    func start(onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String
+    /// Receive-only calls must never initialize audio input.
+    func start(receiveOnly: Bool, onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String
     func accept(answer: String) async throws
     /// Sends the voice to the iPhone speaker, or back to the earpiece or the headset. It
     /// changes only the output: the audio session stays active.
@@ -142,12 +170,25 @@ protocol SessionFeedback {
 /// session on the companion.
 @MainActor
 final class VoiceSessionController: ObservableObject {
+    enum PreviewState { case idle, authenticating, connecting, playing, stopping }
+
+    @Published private(set) var previewState: PreviewState = .idle
+    @Published private(set) var previewError: String?
+    private var previewTimeout: Task<Void, Never>?
+    private var openingPreview = false
+
     @Published private(set) var state: SessionState = .idle
     /// Why the last session failed, until the next start.
     @Published private(set) var lastFailure: SessionFailure?
     /// The voice goes to the iPhone speaker. Off at the start of each session: an answer about
     /// the code must not play aloud in a room by surprise (decided by Thomas in #19).
     @Published private(set) var speaker = false
+    @Published private(set) var audioLevel = 0.0
+    @Published private(set) var transcript = ""
+    private var remoteLevel = 0.0
+    private var transcriptStream: VoiceCallEvent.TranscriptStream?
+    private var recentEvents: [String] = []
+    private var startParagraph = false
 
     private let client: CompanionClient
     private let authenticator: Authenticator
@@ -179,8 +220,9 @@ final class VoiceSessionController: ObservableObject {
     /// Returns once the call waits for `session.started`, or when the start failed.
     /// Before pairing it does nothing: the app shows the pairing screen.
     func start() async {
-        guard state == .idle, client.isPaired else { return }
+        guard state == .idle, previewState == .idle, client.isPaired else { return }
         lastFailure = nil
+        clearTranscript()
         show(.authenticating)
         guard await authenticator.authenticate() else {
             show(.idle)
@@ -191,7 +233,7 @@ final class VoiceSessionController: ObservableObject {
         let call = makeCall()
         self.call = call
         do {
-            let offer = try await call.start { [weak self, weak call] event in
+            let offer = try await call.start(receiveOnly: false) { [weak self, weak call] event in
                 guard let self, let call else { return }
                 await self.handle(event, from: call)
             }
@@ -219,6 +261,7 @@ final class VoiceSessionController: ObservableObject {
 
     /// The End button, in the app or on the Live Activity.
     func end() async {
+        if previewState != .idle { await stopPreview() }
         guard state != .idle else {
             // After the app was killed, the End button of its Live Activity starts a new
             // process with no session: clear what the lock screen still shows.
@@ -244,14 +287,53 @@ final class VoiceSessionController: ObservableObject {
         showSpeaker(!speaker)
     }
 
+    func clearTranscript() {
+        transcript = ""
+        transcriptStream = nil
+        recentEvents.removeAll()
+        startParagraph = false
+    }
+
+    private func append(_ delta: String, from stream: VoiceCallEvent.TranscriptStream, eventID: String?) {
+        // Some engines mirror the same audio in two event formats. Keep the first stream.
+        guard transcriptStream == nil || transcriptStream == stream else { return }
+        transcriptStream = stream
+        if let eventID, !eventID.isEmpty {
+            guard !recentEvents.contains(eventID) else { return }
+            recentEvents.append(eventID)
+            if recentEvents.count > 64 { recentEvents.removeFirst() }
+        }
+        let separator = startParagraph && !transcript.isEmpty ? "\n" : ""
+        startParagraph = false
+        transcript += separator + delta
+    }
+
+    private func updateLevel(_ level: Double) {
+        if level != audioLevel { audioLevel = level }
+    }
+
+    private func bounded(_ value: Double) -> Double {
+        value.isFinite ? min(1, max(0, value)) : 0
+    }
+
     private func handle(_ event: VoiceCallEvent, from call: VoiceCall) async {
         guard call === self.call else { return }
         switch event {
+        case .previewConnected: break
         case .sessionStarted:
             guard state == .connecting else { return }
             show(.live(muted: false))
             feedback.playStartSound()
             if muteWhenLive { await setMuted(true) }
+        case let .audioLevels(local, remote):
+            guard case let .live(muted) = state else { return }
+            remoteLevel = bounded(remote)
+            updateLevel(muted ? remoteLevel : max(bounded(local), remoteLevel))
+        case let .assistantText(stream, delta, eventID):
+            guard state.isLive else { return }
+            append(delta, from: stream, eventID: eventID)
+        case .speechBoundary:
+            startParagraph = true
         case .sessionClosed:
             await finish(.voice)
         case .routeChanged:
@@ -277,6 +359,7 @@ final class VoiceSessionController: ObservableObject {
         }
         guard case let .live(current) = state, current != muted, let call else { return }
         call.setMuted(muted)
+        if muted { updateLevel(remoteLevel) }
         show(.live(muted: muted))
         guard let session else { return }
         try? await client.send(muted ? .mute : .unmute, in: session)
@@ -288,6 +371,8 @@ final class VoiceSessionController: ObservableObject {
         guard state == .connecting || state.isLive else { return }
         if case let .error(failure) = reason { lastFailure = failure }
         show(.ending(reason))
+        remoteLevel = 0
+        updateLevel(0)
         call?.hangUp()
         call = nil
         showSpeaker(false)
@@ -311,5 +396,111 @@ final class VoiceSessionController: ObservableObject {
     private func show(_ state: SessionState) {
         self.state = state
         feedback.show(state)
+    }
+}
+
+// Share the audio reservation with every live entry point, including Siri. Preview
+// events never reach the live transcript, microphone controls or Live Activity.
+extension VoiceSessionController {
+    func startPreview(voice: String) async {
+        guard state == .idle, previewState == .idle, client.isPaired else { return }
+        previewError = nil
+        previewState = .authenticating
+        let authorized = await authenticator.authenticate()
+        guard authorized, previewState == .authenticating else {
+            previewState = .idle
+            return
+        }
+
+        previewState = .connecting
+        let call = makeCall()
+        self.call = call
+        do {
+            let offer = try await call.start(receiveOnly: true) { [weak self, weak call] event in
+                guard let self, let call else { return }
+                await self.handlePreview(event, from: call)
+            }
+            guard call === self.call else { return }
+            openingPreview = true
+            let opened: OpenedSession
+            do {
+                opened = try await client.openPreview(offer: offer, voice: voice)
+            } catch {
+                openingPreview = false
+                if previewState == .stopping { previewState = .idle }
+                throw error
+            }
+            openingPreview = false
+            guard call === self.call else {
+                try? await client.closePreview(opened)
+                previewState = .idle
+                return
+            }
+            session = opened
+            // A receive-only offer has no event channel. Bound playback and ICE setup
+            // to the companion's lifetime even if this peer never reports a disconnect.
+            previewTimeout = Task { [weak self, weak call] in
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                guard let self, let call, call === self.call else { return }
+                await self.finishPreview(error: self.previewState == .playing ? nil : .callFailed)
+            }
+            try await call.accept(answer: opened.answer)
+        } catch {
+            guard call === self.call else { return }
+            await finishPreview(error: SessionFailure(error))
+        }
+    }
+
+    func stopPreview() async {
+        previewError = nil
+        await finishPreview(error: nil)
+    }
+
+    private func handlePreview(_ event: VoiceCallEvent, from call: VoiceCall) async {
+        guard call === self.call else { return }
+        switch event {
+        case .previewConnected:
+            guard previewState == .connecting, let session else { return }
+            do {
+                try await client.playPreview(session)
+                guard call === self.call else { return }
+                previewState = .playing
+            } catch {
+                guard call === self.call else { return }
+                await finishPreview(error: SessionFailure(error))
+            }
+        case .lost, .headsetLost:
+            await finishPreview(error: .lost)
+        case .sessionClosed:
+            await stopPreview()
+        default: break
+        }
+    }
+
+    private func finishPreview(error: SessionFailure?) async {
+        guard previewState != .idle, previewState != .stopping else { return }
+        let waitingForAuth = previewState == .authenticating
+        previewState = .stopping
+        previewTimeout?.cancel()
+        previewTimeout = nil
+        call?.hangUp()
+        call = nil
+        switch error {
+        case .companionRefused(status: 404):
+            previewError = "Aperçu indisponible ou expiré. Vérifie la version du compagnon."
+        case .companionRefused(status: 409):
+            previewError = "Termine la conversation en cours pour écouter la voix."
+        case .companionRefused(status: 400):
+            previewError = "Le compagnon a refusé cet aperçu. Choisis une autre voix."
+        default:
+            previewError = error?.message
+        }
+        // Keep the reservation until the pending request can close its late answer.
+        guard !waitingForAuth, !openingPreview else { return }
+        if let session {
+            self.session = nil
+            try? await client.closePreview(session)
+        }
+        previewState = .idle
     }
 }

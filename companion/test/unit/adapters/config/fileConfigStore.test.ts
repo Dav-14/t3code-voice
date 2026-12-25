@@ -159,6 +159,7 @@ describe("FileConfigStore", () => {
       mode: 0o644,
     });
 
+    await chmod(join(dir, "devices.json"), 0o644);
     await assert.rejects(new FileConfigStore(dir).loadDevices(), /chmod 600/);
   });
 
@@ -535,4 +536,18 @@ describe("OpenAI key and voice settings", () => {
       );
     }
   });
+});
+
+test("private voice preferences survive reopening the device store", async () => {
+  const dir = await tempDir();
+  const voiceSettings = {
+    verbosity: "minimal" as const,
+    instructions: "Une phrase.",
+    codexVoice: "",
+    codexModel: "test",
+    codexReasoningEffort: "low",
+  };
+  await new FileConfigStore(dir).updateDevices(() => [{ ...DEVICE, voiceSettings }]);
+  assert.deepEqual((await new FileConfigStore(dir).loadDevices())[0]?.voiceSettings, voiceSettings);
+  assert.equal((await stat(join(dir, "devices.json"))).mode & 0o777, 0o600);
 });

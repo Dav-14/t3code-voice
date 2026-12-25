@@ -82,7 +82,13 @@ function serve(store: InMemoryConfigStore, t3 = new FakeT3Connector()) {
     },
     codexVoice: (settings) => {
       codexSettings.push(settings);
-      return { engine: codexEngine, quota: planQuota };
+      return {
+        engine: Object.assign(codexEngine, {
+          listModels: async () => [],
+          listVoices: async () => [],
+        }),
+        quota: planQuota,
+      };
     },
     summarizer: (settings) => {
       summarizers.push(settings);
@@ -94,7 +100,14 @@ function serve(store: InMemoryConfigStore, t3 = new FakeT3Connector()) {
     clock,
   });
   const listenOptions = () =>
-    started.map(({ activity: _activity, voiceSessions: _voiceSessions, ...rest }) => rest);
+    started.map(
+      ({
+        activity: _activity,
+        preferences: _preferences,
+        voiceSessions: _voiceSessions,
+        ...rest
+      }) => rest,
+    );
   const activity = () => started[0]?.activity();
   return {
     lines,

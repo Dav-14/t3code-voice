@@ -61,6 +61,48 @@ Routes:
   `{threadId, title, project, state, updatedAt}`, where `state` is `running`,
   `waiting_for_input`, `waiting_for_approval`, `completed` or `failed`. It answers `503`
   while the companion reconnects to T3.
+- `GET /voice-settings` returns the paired device's `settings`, the companion's `defaults`,
+  the Codex reasoning `models` (each with `model` and `efforts`) and the Realtime V3
+  `voices`. An unavailable catalogue returns an empty list. The advertised choices do
+  not guarantee quota or access when a session opens.
+- `PUT /voice-settings` accepts the complete settings object. It returns `204` on
+  success or `400` with `invalid_voice_settings` for invalid choices. Send the
+  `defaults` object to remove the override. Changes apply at the next session.
+  - `verbosity` is `minimal` (default), `concise` or `detailed`.
+  - `instructions` holds up to 1,200 UTF-16 code units. The voice engine receives
+    these preferences alongside the companion's fixed tool and confirmation rules.
+    Keep secrets out of the text. A style preference cannot change microphone timing.
+  - `codexModel` and `codexReasoningEffort` select the Codex reasoning thread.
+    Their defaults come from the server's voice configuration. `codexVoice` selects
+    the Codex speaking voice, with an empty string for the service default. These
+    fields do not select a T3 task agent or change GPT-Live billing. If a catalogue
+    is unavailable, keep the current selection or reset it to the default.
+- `POST /voice-preview` accepts only `{"sdp":"<receive-only offer>","voice":"<name>"}`.
+  Negotiate one audio section with `a=recvonly`, without a microphone or data channel.
+  Use an empty name for the Codex default or a voice from its current V3 list.
+  A `201` response contains `sessionId` and the SDP answer in `sdp`. An invalid offer
+  or voice returns `400`. A conversation or preview already open on this device
+  returns `409`. Missing plan access, insufficient quota and engine errors return
+  `503`. A preview draws on the ChatGPT plan only, with no paid API fallback.
+- Once WebRTC connects, send an empty `POST /voice-preview/:id/play`. It asks Codex
+  to say “Bonjour, voici ma voix. Tu veux qu’on commence ?” once. The first request
+  and repeats return `204` when Codex accepts the phrase. This does not confirm
+  audible playback or its completion. A failed request to Codex closes the preview
+  and returns `503`. No project list, companion tools, saved prompt or transcript
+  history participates in playback. Previewing a voice does not save it.
+- `DELETE /voice-preview/:id` stops the preview and returns `204`. Play and delete
+  return `404` for another device's preview or an expired one. The companion starts
+  closing it 15 seconds after opening, when a conversation starts on that device,
+  or on shutdown, whichever comes first.
+- `GET /transcripts` returns a `transcripts` array with `id`, `startedAt` and `truncated`
+  for this device's closed sessions with spoken replies, newest first. `startedAt` is
+  an ISO 8601 UTC timestamp. `GET /transcripts/:id` adds `text` and `exportAvailable`
+  (whether the operator configured an archive). `DELETE /transcripts/:id` removes the entry and
+  returns `204`. Unknown, expired and other devices' entries all return `404`. Responses use `no-store`.
+- `POST /transcripts/:id/export` with an empty body saves one closed session to the
+  [private archive](#private-transcript-archive). A first save and an identical retry
+  both return `204`. A body gives `400`, missing or inaccessible sessions give `404`,
+  a different record with that id gives `409`, and disabled or failed exports give `503`.
 - `POST /sessions` starts a voice conversation. Body `{"sdp": "<WebRTC SDP offer>",
   "timeZone": "Europe/Paris"}` (`timeZone` is optional; it sets what "today" means, and
   defaults to the server's). The companion picks the voice engine (see
@@ -78,6 +120,17 @@ Routes:
   `404` when the device has no session with this id.
 - `DELETE /sessions/:id` ends the device's session: `204`, or `404` when the device has no
   session with this id.
+
+The companion saves only the assistant transcript fragments the engine sends, when
+the session closes. No audio or user transcript stream is stored. An assistant
+read-back may repeat personal information. The text may be partial after an
+interruption and is lost if the companion crashes before closing the session.
+It keeps at most 32,768 UTF-16 code units per session and marks longer replies
+as truncated. Each pairing keeps up to 100 sessions. Entries expire 30 days
+after session start. The companion purges expired rows on startup, hourly, and
+before serving history. Re-pairing creates a new history. Delete entries before
+forgetting a device if they must be removed immediately. An explicitly exported
+copy has [separate retention](#private-transcript-archive).
 
 During a session the companion answers the voice model's tools from T3's state:
 
@@ -373,7 +426,7 @@ t3-voice devices revoke ID
 
 ## Files
 
-Everything lives in `~/.config/t3voice/` (or `$T3VOICE_CONFIG_DIR`). The companion creates
+By default, files live in `~/.config/t3voice/` (or `$T3VOICE_CONFIG_DIR`). The companion creates
 the directory with mode 700 and every file with mode 600. It never changes the mode of a
 directory it did not create: it refuses to use a directory or a file that other users can
 open, and prints the `chmod` command that fixes it.
@@ -382,13 +435,36 @@ open, and prints the `chmod` command that fixes it.
 |---|---|
 | `config.json` | T3 URL, optional `t3.acceptedServerVersions`, `server` settings, and optional `voice` settings: `model` (default `gpt-live-1`), `voice` (default `brise`), `delegationModel` (the Responses model GPT-Live hands requests and tool calls to, default `gpt-5.6-terra`), `summaryModel` (the text model that summarizes finished tasks, default `gpt-5.4-mini`), `codexModel` (default `gpt-6.1-terra`), `codexReasoningEffort` (default `low`), `minPlanQuotaPercent` (default 20), `acceptedCodexVersions` (replaces the pinned Codex versions), `idleMinutes` (default 3), `idleMinutesWhileTasksRun` (default 20), `dailyBudgetUsd` (default 10) |
 | `t3-pairing.json` | T3 token (secret), the URL of the server that issued it, scopes, expiry |
-| `devices.json` | Paired iPhones: id, name, SHA-256 of the device token (and of a replacement not used yet), SHA-256 of the pairing code it used, dates. Never a token itself. Only `serve` writes it |
+| `devices.json` | Paired iPhones: id, name, SHA-256 of the device token (and of a replacement not used yet), SHA-256 of the pairing code it used, dates and optional per-device voice settings. Never a token itself. Only `serve` writes it |
 | `revoked/<device id>.json` | One file per `t3-voice devices revoke`: the date. Only the CLI writes them. A damaged file still revokes its device |
 | `pairing-windows/<SHA-256 of the code>.json` | While `t3-voice pair` runs: the window's expiry. Never the code itself. Only `pair` writes them; each `pair` touches only its own |
-| `tasks.sqlite` | The followed tasks: thread id, project id, spoken name, origin (`voice` or `followed`), the last event announced (so none is told twice), and the summary of each finished run of a task, until the task is unfollowed. The usage of each voice session: engine, billing (`usd` or `plan_quota`), day, start, minutes, estimated cost. Only `serve` opens it |
+| `tasks.sqlite` | The followed tasks: thread id, project id, spoken name, origin (`voice` or `followed`), the last event announced (so none is told twice), and the summary of each finished run of a task, until the task is unfollowed. The usage of each voice session: engine, billing (`usd` or `plan_quota`), day, start, minutes, estimated cost. Assistant transcript history by device. Only `serve` opens it |
 | `openai.env` | OpenAI key (secret): a line `OPENAI_API_KEY=sk-...`. Without it, `serve` runs, and voice sessions open on Codex only |
 
 Secrets are never printed or logged.
+
+### Private transcript archive
+
+Exports are off by default. To enable them, create a dedicated local directory owned
+by the service user with mode `0700` on a filesystem that supports hard links. Set
+`T3VOICE_TRANSCRIPT_EXPORT_DIR` to its absolute, resolved path and restart the
+companion. Use a private volume outside any Git checkout. The companion refuses
+a directory with a `.git` entry in it or any parent. If a save fails, check the
+path, ownership, permissions and free space, then retry from the phone.
+
+Each explicit save publishes one UTF-8 `<id>.json` file with mode `0600`. It contains
+the case-sensitive session `id`, `startedAt` (UTC with milliseconds), `truncated`,
+the assistant's `text` as shown in history and `revision` (lowercase SHA-256 hex of
+the UTF-8 text). A separate importer can mount the directory read-only under the
+same user ID and derive the source reference `t3-voice://<id>` preserving case.
+Read only completed JSON files. A crash may leave hidden temporary files that an
+operator can remove with the service stopped.
+
+**Deleting or expiring history leaves exported copies intact.** Manage archive
+retention, backups and any imported copies separately. Replies can contain sensitive
+information. Review them before sharing. A successful export confirms the local copy
+only. The companion accepts no destination or Git credentials from the phone and
+does not publish files to Git.
 
 ## Supported T3 versions (fail closed)
 
@@ -451,6 +527,7 @@ src/
     planQuota.ts             PlanQuota: what is left of the ChatGPT plan's quota
     taskRegistry.ts          TaskRegistry: followed tasks, what was announced, summaries,
                              usage of voice sessions
+    transcriptArchive.ts     TranscriptArchive: explicit exports of closed sessions
     summarizer.ts            Summarizer: the text model that tells what an agent did
     pushSender.ts            PushSender: notifications when no voice session can speak
     clock.ts                 Clock: current time and timers, faked in tests
@@ -485,6 +562,7 @@ src/
                              phone's offer, control channel for tool calls and speech
     codex-live/              VoiceEngine and PlanQuota on `codex app-server`: pinned
                              version check, realtime over WebRTC, the Codex thread's tools
+    transcript-archive/      Private JSON files for an external importer
     task-registry/           TaskRegistry on SQLite (tasks.sqlite, node:sqlite)
     openai-summarizer/       Summarizer on OpenAI's Responses API
     log-push/                PushSender that only logs, until ntfy

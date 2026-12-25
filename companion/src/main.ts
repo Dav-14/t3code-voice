@@ -21,6 +21,7 @@ import {
   SqliteTaskRegistry,
   TASK_REGISTRY_FILE,
 } from "./adapters/task-registry/sqliteTaskRegistry.ts";
+import { FileTranscriptArchive } from "./adapters/transcript-archive/fileTranscriptArchive.ts";
 import { systemClock } from "./core/clock.ts";
 import { DevicePairing } from "./core/pairing.ts";
 
@@ -32,13 +33,19 @@ process.stdout.on("error", (error: NodeJS.ErrnoException) => {
 
 const configDir = defaultConfigDir();
 const store = new FileConfigStore(configDir);
+const exportDir = process.env.T3VOICE_TRANSCRIPT_EXPORT_DIR;
 const auth = new OpaqueTokenAuth(store);
 
 process.exitCode = await runCli(process.argv.slice(2), {
   store,
   t3: new WebSocketT3Connector(),
   startServer: (options) =>
-    startHttpApi({ ...options, auth, devicePairing: new DevicePairing({ store, auth }) }),
+    startHttpApi({
+      ...options,
+      auth,
+      transcriptArchive: exportDir ? new FileTranscriptArchive(exportDir) : undefined,
+      devicePairing: new DevicePairing({ store, auth }),
+    }),
   voiceEngine: ({ apiKey, ...settings }) =>
     new GptLiveEngine({ transport: openAiTransport(apiKey), clock: systemClock, ...settings }),
   // Codex runs on the login of the user the service runs as (`codex login`).

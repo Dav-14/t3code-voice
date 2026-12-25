@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// What the screens show: paired or not, the pairing in progress, the activity list.
@@ -70,6 +71,14 @@ final class AppModel: ObservableObject {
         } catch {
             pairingStatus = .failed("Le companion ne répond pas. Vérifie son adresse et ta connexion.")
         }
+    }
+
+    func makeTranscriptHistory() -> TranscriptHistory {
+        TranscriptHistory(client: client)
+    }
+
+    func makeVoiceSettingsModel() -> VoiceSettingsModel {
+        VoiceSettingsModel(client: client)
     }
 
     func refreshActivity() async {

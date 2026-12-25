@@ -36,7 +36,12 @@ import {
   type ThreadMessage,
   type ThreadPage,
 } from "../../src/ports/t3Backend.ts";
-import type { FollowedTask, TaskRegistry, UsageRecord } from "../../src/ports/taskRegistry.ts";
+import type {
+  AssistantTranscript,
+  FollowedTask,
+  TaskRegistry,
+  UsageRecord,
+} from "../../src/ports/taskRegistry.ts";
 import {
   type VoiceBilling,
   type VoiceEngine,
@@ -394,6 +399,34 @@ export class InMemoryTaskRegistry implements TaskRegistry {
   }
   summaryOf(threadId: string, eventKey: string) {
     return this.summaries.get(`${threadId}|${eventKey}`) ?? null;
+  }
+  private history = new Map<string, AssistantTranscript[]>();
+  saveTranscript(deviceId: string, transcript: AssistantTranscript) {
+    const records = this.history.get(deviceId) ?? [];
+    this.history.set(deviceId, [transcript, ...records].slice(0, 100));
+  }
+  transcripts(deviceId: string) {
+    return (this.history.get(deviceId) ?? []).map(({ id, startedAt, truncated }) => ({
+      id,
+      startedAt,
+      truncated,
+    }));
+  }
+  transcript(deviceId: string, id: string) {
+    return this.history.get(deviceId)?.find((record) => record.id === id) ?? null;
+  }
+  deleteTranscript(deviceId: string, id: string) {
+    const records = this.history.get(deviceId) ?? [];
+    const kept = records.filter((record) => record.id !== id);
+    this.history.set(deviceId, kept);
+    return kept.length < records.length;
+  }
+  purgeTranscripts(cutoff: string) {
+    for (const [device, records] of this.history)
+      this.history.set(
+        device,
+        records.filter((record) => record.startedAt > cutoff),
+      );
   }
   /** By session id. */
   readonly usage = new Map<string, UsageRecord>();

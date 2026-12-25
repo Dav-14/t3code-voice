@@ -10,6 +10,11 @@ export interface VoiceTool {
 }
 
 export interface VoiceSessionRequest {
+  /** Receive-only playback. Refuse tools and suppress automatic answers. */
+  preview?: boolean;
+  codexModel?: string;
+  codexReasoningEffort?: string;
+  codexVoice?: string;
   /** The iPhone's WebRTC SDP offer. */
   sdpOffer: string;
   /** French instructions for the conversation. They hold no secret. */
@@ -29,7 +34,7 @@ export type VoiceEvent =
    * transcript: the core checks a spoken "oui" with it. It stays in memory, never in a log.
    */
   | { type: "speech"; speaker: "user"; text: string }
-  | { type: "speech"; speaker: "assistant" }
+  | { type: "speech"; speaker: "assistant"; text?: string }
   /** The session ended, by the companion, the phone or the engine. Sent once. */
   | { type: "closed"; reason: "closed" | "failed" };
 
@@ -37,7 +42,7 @@ export interface VoiceSession {
   /** The SDP answer the iPhone applies to its peer connection. */
   readonly sdpAnswer: string;
   /** Says `text` to the user now, outside of any tool call. */
-  speak(text: string): void;
+  speak(text: string): void | Promise<void>;
   /** Sends the result of a tool call back to the model. `result` must be JSON-serializable. */
   resolveToolCall(callId: string, result: unknown): void;
   /** Ends the session at the engine, which stops billing it. */

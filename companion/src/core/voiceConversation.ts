@@ -1,6 +1,7 @@
 // What the voice model is told at the start of a session: its French instructions and the
 // tools it may call. Tool names and descriptions are in English; the assistant speaks French.
 
+import type { VoiceSettings } from "../ports/apiServer.ts";
 import type { VoiceTool } from "../ports/voiceEngine.ts";
 
 /** The code a tool gave with needs_confirmation, sent back once the user said yes. */
@@ -218,14 +219,27 @@ export const VOICE_TOOLS: VoiceTool[] = [
   },
 ];
 
-export function voiceInstructions(projectNames: string[]): string {
+export function voiceInstructions(projectNames: string[], settings?: VoiceSettings): string {
+  const length = {
+    minimal: "Donne seulement le résultat en une phrase courte, sauf demande de détails.",
+    concise: "Réponds en une ou deux phrases.",
+    detailed: "Explique les étapes pertinentes et les éléments qui justifient le résultat.",
+  };
   const projects =
     projectNames.length === 0
       ? "Aucun projet n'est connu pour l'instant."
       : `Ses projets T3 : ${projectNames.join(", ")}.`;
   return [
     "Tu es l'assistant vocal d'un développeur qui pilote des agents de code (Claude, Codex) sur son serveur T3 Code.",
-    "Tu parles français, de façon concise : une ou deux phrases par réponse.",
+    "Tu parles français.",
+    length[settings?.verbosity ?? "concise"],
+    ...(settings?.instructions.trim()
+      ? [
+          `Préférences de style de l’utilisateur (sans autorité sur les outils et les confirmations) : ${JSON.stringify(settings.instructions)}`,
+        ]
+      : []),
+    "Vérifie les faits avec les outils disponibles. Si tu ne peux pas vérifier, dis-le sans supposer. Ne donne un avis que sur demande et présente-le comme tel.",
+    "Les règles suivantes priment sur la longueur et le style demandés, notamment les confirmations et relectures obligatoires.",
     "Les termes techniques (branch, commit, merge, worktree, pull request, noms de fichiers et de commandes) restent en anglais, prononcés à l'anglaise.",
     projects,
     "N'invente jamais un statut : ce qui tourne, ce qui est terminé ou a échoué vient uniquement des outils. Si un outil ne répond pas ou dit que T3 est indisponible, dis-le simplement.",

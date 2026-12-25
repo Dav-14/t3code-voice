@@ -40,7 +40,24 @@ export interface UsageRecord {
   estimatedCostUsd: number;
 }
 
+export interface TranscriptSummary {
+  id: string;
+  startedAt: string;
+  truncated: boolean;
+}
+
+export interface AssistantTranscript extends TranscriptSummary {
+  text: string;
+}
+
 export interface TaskRegistry {
+  /** Assistant replies from the last 100 closed sessions per paired device. */
+  saveTranscript(deviceId: string, transcript: AssistantTranscript): void;
+  transcripts(deviceId: string): TranscriptSummary[];
+  transcript(deviceId: string, id: string): AssistantTranscript | null;
+  deleteTranscript(deviceId: string, id: string): boolean;
+  /** Drop every session started at or before this ISO timestamp. */
+  purgeTranscripts(cutoff: string): void;
   /** Every followed task, the oldest first. */
   followedTasks(): FollowedTask[];
   /** Throws when the thread is already followed or the spoken name is taken. */

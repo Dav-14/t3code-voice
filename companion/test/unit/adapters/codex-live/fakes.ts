@@ -46,8 +46,11 @@ export class FakeCodexRpc implements CodexRpc {
   answersThread = true;
   /** While false, `thread/realtime/stop` never answers. */
   answersStop = true;
+  answersSpeech = true;
   /** What `account/rateLimits/read` answers (a promise that never settles: no answer), or an Error it fails with. */
   limits: WireJson | Error = rateLimits();
+  modelPages: WireJson[] = [];
+  voices: WireJson = {};
   closed = false;
   private notificationListeners: Array<(method: string, params: WireJson) => void> = [];
   private requestListeners: Array<
@@ -66,12 +69,19 @@ export class FakeCodexRpc implements CodexRpc {
           platformFamily: "unix",
           platformOs: "linux",
         };
+      case "thread/realtime/listVoices":
+        return await this.voices;
+      case "model/list":
+        return await this.modelPages.shift();
       case "account/rateLimits/read":
         if (this.limits instanceof Error) throw this.limits;
         return await this.limits;
       case "thread/start":
         if (!this.answersThread) return new Promise(() => {});
         return { thread: { id: THREAD } };
+      case "thread/realtime/appendSpeech":
+        if (!this.answersSpeech) return new Promise(() => {});
+        return {};
       case "thread/realtime/stop":
         if (!this.answersStop) return new Promise(() => {});
         return {};

@@ -32,6 +32,8 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: T3 Voice
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
         UIRequiresFullScreen: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -47,6 +49,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: co.joombo.t3voice
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   # The Live Activity (lock screen and Dynamic Island) with its Mute and End buttons, and
   # the Control Center control.
   T3VoiceWidget:
@@ -57,6 +60,8 @@ targets:
       path: Widget/Info.plist
       properties:
         CFBundleDisplayName: T3 Voice
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

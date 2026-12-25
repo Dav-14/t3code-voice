@@ -27,7 +27,7 @@ enum CompanionError: Error, Equatable {
     case unauthorized
     /// The companion is reconnecting to T3 and has no fresh state to give.
     case t3Unavailable
-    /// The companion has no OpenAI key: voice conversations are off.
+    /// No voice engine is available for this session.
     case voiceUnavailable
     /// OpenAI refused the session or could not be reached.
     case voiceEngineFailed
@@ -81,6 +81,22 @@ struct CompanionClient {
         default:
             throw commonError(response)
         }
+    }
+
+    func voiceSettings() async throws -> VoiceSettingsResponse {
+        let response = try await sendWithToken(method: "GET", path: "voice-settings", connection: storedConnection())
+        guard response.status == 200 else { throw commonError(response) }
+        return try JSONDecoder().decode(VoiceSettingsResponse.self, from: response.body)
+    }
+
+    func saveVoiceSettings(_ settings: VoiceSettings) async throws {
+        let response = try await sendWithToken(
+            method: "PUT",
+            path: "voice-settings",
+            body: JSONEncoder().encode(settings),
+            connection: storedConnection()
+        )
+        guard response.status == 204 else { throw commonError(response) }
     }
 
     /// Starts a voice conversation: the companion sends the offer to the voice engine and
@@ -256,5 +272,84 @@ struct ActivityItem: Decodable, Equatable, Identifiable {
         case "failed": "échouée"
         default: state
         }
+    }
+}
+
+extension CompanionClient {
+    func transcripts() async throws -> [TranscriptEntry] {
+        let response = try await sendWithToken(method: "GET", path: "transcripts", connection: storedConnection())
+        guard response.status == 200 else { throw commonError(response) }
+        return try JSONDecoder().decode(TranscriptList.self, from: response.body).transcripts
+    }
+
+    func transcript(id: String) async throws -> TranscriptText {
+        let response = try await sendWithToken(method: "GET", path: transcriptPath(id), connection: storedConnection())
+        guard response.status == 200 else { throw commonError(response) }
+        let answer = try JSONDecoder().decode(TranscriptText.self, from: response.body)
+        guard answer.id == id else { throw URLError(.badServerResponse) }
+        return answer
+    }
+
+    func exportTranscript(id: String) async throws {
+        let response = try await sendWithToken(
+            method: "POST", path: transcriptPath(id) + "/export", connection: storedConnection()
+        )
+        guard response.status == 204 else { throw commonError(response) }
+    }
+
+    func deleteTranscript(id: String) async throws {
+        let response = try await sendWithToken(method: "DELETE", path: transcriptPath(id), connection: storedConnection())
+        guard response.status == 204 || response.status == 404 else { throw commonError(response) }
+    }
+
+    private func transcriptPath(_ id: String) throws -> String {
+        guard id.wholeMatch(of: #/[a-zA-Z0-9_-]{1,64}/#) != nil else { throw URLError(.badServerResponse) }
+        return "transcripts/\(id)"
+    }
+}
+
+private struct TranscriptList: Decodable {
+    let transcripts: [TranscriptEntry]
+}
+
+struct TranscriptText: Decodable {
+    let id: String
+    let text: String
+    private let exportAvailable: Bool?
+
+    var canExport: Bool { exportAvailable == true }
+}
+
+extension CompanionClient {
+    func openPreview(offer: String, voice: String) async throws -> OpenedSession {
+        let connection = try storedConnection()
+        let response = try await sendWithToken(
+            method: "POST", path: "voice-preview",
+            body: JSONEncoder().encode(["sdp": offer, "voice": voice]), connection: connection
+        )
+        guard response.status == 201 else { throw previewError(response) }
+        let answer = try JSONDecoder().decode(SessionAnswer.self, from: response.body)
+        guard answer.sessionId.wholeMatch(of: #/[a-zA-Z0-9_-]{1,64}/#) != nil else {
+            throw URLError(.badServerResponse)
+        }
+        return OpenedSession(id: answer.sessionId, answer: answer.sdp, connection: connection)
+    }
+
+    func playPreview(_ session: OpenedSession) async throws {
+        let response = try await sendWithToken(
+            method: "POST", path: "voice-preview/\(session.id)/play", connection: newestConnection(of: session)
+        )
+        guard response.status == 204 else { throw previewError(response) }
+    }
+
+    func closePreview(_ session: OpenedSession) async throws {
+        let response = try await sendWithToken(
+            method: "DELETE", path: "voice-preview/\(session.id)", connection: newestConnection(of: session)
+        )
+        guard response.status == 204 || response.status == 404 else { throw commonError(response) }
+    }
+
+    private func previewError(_ response: HTTPResponse) -> CompanionError {
+        response.status == 503 && errorCode(response) == "preview_unavailable" ? .voiceUnavailable : commonError(response)
     }
 }

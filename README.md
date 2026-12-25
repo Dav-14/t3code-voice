@@ -21,6 +21,14 @@ https://github.com/user-attachments/assets/d106c9c4-7c14-4b84-953e-bb87429b6266
 
 ## What it does today
 
+- **Tap the voice circle** to connect. Its waveform responds to WebRTC audio levels.
+  Open the gear to preview a Codex voice and change reply length, style, reasoning model and effort
+  for the next conversation on this device.
+- **Read the assistant’s replies** in live captions or open the [voice history](ios/README.md#voice-history).
+  The companion stores assistant text for up to 30 days, limited to 100 sessions per pairing.
+  Optionally [archive a selected reply history](companion/README.md#private-transcript-archive) outside Git.
+- **Install on an iPhone** from an [unsigned device build](ios/ci/README.md) using
+  [SideStore](ios/README.md#install-a-native-build-with-sidestore).
 - **Start a conversation** with the Action Button, Siri, Control Center or the app.
   Face ID is checked on every start.
 - **Keep talking with the screen locked**, with AirPods or the built-in mic. A Live
@@ -53,8 +61,8 @@ flowchart LR
     companion -- "session setup and tools" --> openai
 ```
 
-- **The iPhone app** ([`ios/`](ios/), Swift/SwiftUI, iOS 18+) carries only the audio and a
-  small control channel. It has no access to T3 and holds no API key.
+- **The iPhone app** ([`ios/`](ios/), Swift/SwiftUI, iOS 18+) exchanges audio, session events,
+  preferences and history. It has no access to T3 and holds no API key.
 - **The companion** ([`companion/`](companion/), TypeScript on Node 22.18+) runs on the
   same machine as T3 and talks to it on loopback. It opens the voice sessions, and the voice
   model acts on T3 through the companion's tools: list, start, follow, stop.

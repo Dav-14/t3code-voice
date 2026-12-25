@@ -118,6 +118,7 @@ final class VoiceSessionControllerTests: XCTestCase {
 
         XCTAssertEqual(controller.state, .idle)
         XCTAssertEqual(controller.lastFailure, .voiceUnavailable)
+        XCTAssertEqual(controller.lastFailure?.message, "La voix est indisponible sur le compagnon. Vérifie la connexion et le quota de Codex.")
         XCTAssertTrue(call.hungUp)
         XCTAssertEqual(feedback.shown, [.authenticating, .connecting, .ending(.error(.voiceUnavailable)), .idle])
     }
@@ -164,6 +165,96 @@ final class VoiceSessionControllerTests: XCTestCase {
         await controller.start()
 
         XCTAssertNil(controller.lastFailure)
+    }
+
+    // MARK: Transcript
+
+    func testOnlyAssistantSpeechFromOneEventStreamIsDisplayed() async {
+        await startLiveSession()
+        let messages = [
+            #"{"type":"session.input_transcript.delta","delta":"Ma question"}"#,
+            #"{"type":"session.output_transcript.delta","event_id":"a","delta":"Deux"}"#,
+            #"{"type":"session.output_transcript.delta","event_id":"a","delta":"Deux"}"#,
+            #"{"type":"response.output_audio_transcript.delta","delta":"Deux"}"#,
+            #"{"type":"session.output_transcript.delta","delta":" appels."}"#,
+            #"{"type":"session.output_transcript.done","transcript":"Deux appels."}"#,
+            #"{"type":"session.output_transcript.delta","delta":"Terminé."}"#,
+        ]
+        for message in messages {
+            if let event = VoiceCallEvent.decode(Data(message.utf8)) { await call.emit(event) }
+        }
+        XCTAssertEqual(controller.transcript, "Deux appels.\nTerminé.")
+        XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertNil(VoiceCallEvent.decode(Data("invalid".utf8)))
+        XCTAssertNil(VoiceCallEvent.decode(Data(#"{"type":"response.text.delta","delta":"ignore"}"#.utf8)))
+    }
+
+    func testTranscriptSurvivesHangUpButNotANewSessionOrExplicitErase() async throws {
+        await startLiveSession()
+        let message = #"{"type":"response.output_audio_transcript.delta","delta":"Bonjour."}"#
+        let event = try XCTUnwrap(VoiceCallEvent.decode(Data(message.utf8)))
+        await call.emit(event)
+        await controller.end()
+        XCTAssertEqual(controller.transcript, "Bonjour.")
+        transport.responses = [opened]
+        await controller.start()
+        XCTAssertEqual(controller.transcript, "")
+        await calls[1].emit(.sessionStarted)
+        await call.emit(event)
+        XCTAssertEqual(controller.transcript, "")
+        await calls[1].emit(event)
+        XCTAssertEqual(controller.transcript, "Bonjour.")
+        controller.clearTranscript()
+        XCTAssertEqual(controller.transcript, "")
+    }
+
+    // MARK: Audio level
+
+    func testMeterFollowsTheLouderSideOnlyDuringTheCurrentLiveCall() async {
+        transport.responses = [opened, response(204), opened]
+        await controller.start()
+        await call.emit(.audioLevels(local: 0.6, remote: 0.2))
+        XCTAssertEqual(controller.audioLevel, 0)
+
+        await call.emit(.sessionStarted)
+        await call.emit(.audioLevels(local: 0.6, remote: 0.2))
+        XCTAssertEqual(controller.audioLevel, 0.6)
+        await call.emit(.audioLevels(local: 0.1, remote: 0.7))
+        XCTAssertEqual(controller.audioLevel, 0.7)
+
+        await controller.end()
+        XCTAssertEqual(controller.audioLevel, 0)
+        await controller.start()
+        await calls[1].emit(.sessionStarted)
+        await call.emit(.audioLevels(local: 1, remote: 1))
+        XCTAssertEqual(controller.audioLevel, 0)
+    }
+
+    func testMeterHidesTheMicrophoneImmediatelyOnMuteButKeepsTheAssistant() async {
+        await startLiveSession()
+        transport.responses = [response(204), response(204)]
+        await call.emit(.audioLevels(local: 0.9, remote: 0.1))
+        await controller.toggleMute()
+        XCTAssertEqual(controller.audioLevel, 0.1)
+        await call.emit(.audioLevels(local: 0.9, remote: 0.3))
+        XCTAssertEqual(controller.audioLevel, 0.3)
+        await call.emit(.audioLevels(local: 1, remote: 0))
+        XCTAssertEqual(controller.audioLevel, 0)
+        await controller.toggleMute()
+        await call.emit(.audioLevels(local: 0.8, remote: 0))
+        XCTAssertEqual(controller.audioLevel, 0.8)
+        XCTAssertEqual(feedback.startSounds, 1)
+        XCTAssertEqual(transport.requests.count, 3)
+    }
+
+    func testMeterBoundsInvalidLevelsAndResetsWhenTheConnectionDrops() async {
+        await startLiveSession()
+        await call.emit(.audioLevels(local: -.infinity, remote: .nan))
+        XCTAssertEqual(controller.audioLevel, 0)
+        await call.emit(.audioLevels(local: -1, remote: 1.2))
+        XCTAssertEqual(controller.audioLevel, 1)
+        await call.emit(.lost)
+        XCTAssertEqual(controller.audioLevel, 0)
     }
 
     // MARK: Mute
@@ -485,6 +576,123 @@ final class VoiceSessionControllerTests: XCTestCase {
 
         XCTAssertTrue(controller.speaker)
         XCTAssertEqual(feedback.speakerShown, [true])
+    }
+
+    // MARK: Voice preview
+
+    func testPreviewOnlyPlaysTheDraftOnceConnectedAndKeepsLiveHistorySeparate() async throws {
+        transport.responses = [opened, response(204), response(204)]
+        await controller.startPreview(voice: "marin")
+        XCTAssertTrue(call.receiveOnly)
+        XCTAssertEqual(authenticator.askCount, 1)
+        XCTAssertEqual(controller.previewState, .connecting)
+        XCTAssertEqual(call.acceptedAnswer, "v=0 answer")
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.path, "/voice-preview")
+        XCTAssertEqual(transport.jsonBody(of: request), ["sdp": "v=0 offer", "voice": "marin"])
+        await controller.start()
+        await controller.startPreview(voice: "")
+        XCTAssertEqual(authenticator.askCount, 1)
+        XCTAssertEqual(transport.requests.count, 1)
+        await call.emit(.previewConnected)
+        await call.emit(.previewConnected)
+        await call.emit(.assistantText(stream: .live, delta: "sample", eventID: nil))
+        XCTAssertEqual(controller.previewState, .playing)
+        XCTAssertEqual(controller.transcript, "")
+        XCTAssertTrue(feedback.shown.isEmpty)
+        XCTAssertEqual(transport.requests.count, 2)
+        XCTAssertEqual(transport.requests.last?.url?.path, "/voice-preview/s1/play")
+        XCTAssertNil(transport.requests.last?.httpBody)
+        await controller.stopPreview()
+        XCTAssertTrue(call.hungUp)
+        XCTAssertEqual(transport.requests.last?.httpMethod, "DELETE")
+        XCTAssertEqual(transport.requests.last?.url?.path, "/voice-preview/s1")
+        XCTAssertEqual(controller.previewState, .idle)
+        XCTAssertNil(controller.previewError)
+    }
+
+    func testPreviewRequiresAuthenticationAndCannotInterruptLiveSession() async {
+        authenticator.allows = false
+        await controller.startPreview(voice: "")
+        XCTAssertTrue(calls.isEmpty)
+        XCTAssertTrue(transport.requests.isEmpty)
+        XCTAssertEqual(controller.previewState, .idle)
+        authenticator.allows = true
+        await startLiveSession()
+        XCTAssertFalse(call.receiveOnly)
+        await controller.startPreview(voice: "")
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(authenticator.askCount, 2)
+        XCTAssertEqual(controller.state, .live(muted: false))
+    }
+
+    func testStoppingDuringPreviewOpenClosesLateAnswerWithoutPlaying() async {
+        transport.responses = [opened, response(404)]
+        transport.whileWaiting = { [unowned self] in
+            self.transport.whileWaiting = nil
+            await self.controller.stopPreview()
+            await self.controller.start()
+        }
+        await controller.startPreview(voice: "")
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertTrue(call.hungUp)
+        XCTAssertNil(call.acceptedAnswer)
+        XCTAssertEqual(transport.requests.map { $0.httpMethod }, ["POST", "DELETE"])
+        XCTAssertEqual(controller.previewState, .idle)
+    }
+
+    func testPreviewFailureReleasesAudioAndAllowsRetry() async {
+        transport.responses = [opened, response(503), response(204), opened, response(204)]
+        await controller.startPreview(voice: "")
+        await call.emit(.previewConnected)
+        XCTAssertTrue(call.hungUp)
+        XCTAssertEqual(controller.previewState, .idle)
+        XCTAssertNotNil(controller.previewError)
+        await controller.startPreview(voice: "")
+        await call.emit(.lost)
+        XCTAssertEqual(controller.previewState, .connecting)
+        XCTAssertNil(controller.previewError)
+        await calls[1].emit(.lost)
+        XCTAssertTrue(calls[1].hungUp)
+        XCTAssertNotNil(controller.previewError)
+        XCTAssertEqual(transport.requests.last?.httpMethod, "DELETE")
+    }
+
+    func testPreviewClosesOnRejectedAnswerAndDoesNotSaveDefaultVoice() async throws {
+        controller = makeController(acceptError: VoiceCallError.failed)
+        transport.responses = [opened, response(204)]
+        await controller.startPreview(voice: "")
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(transport.jsonBody(of: request), ["sdp": "v=0 offer", "voice": ""])
+        XCTAssertEqual(transport.requests.map { $0.httpMethod }, ["POST", "DELETE"])
+        XCTAssertEqual(controller.previewError, SessionFailure.callFailed.message)
+        XCTAssertTrue(call.hungUp)
+        XCTAssertNil(controller.lastFailure)
+        XCTAssertEqual(controller.previewState, .idle)
+    }
+
+    func testStoppingDuringPlaybackRequestIgnoresLateAcknowledgment() async {
+        transport.responses = [opened, response(204), response(204)]
+        await controller.startPreview(voice: "")
+        transport.whileWaiting = { [unowned self] in
+            self.transport.whileWaiting = nil
+            await self.controller.stopPreview()
+        }
+        await call.emit(.previewConnected)
+        XCTAssertEqual(controller.previewState, .idle)
+        XCTAssertTrue(call.hungUp)
+        XCTAssertNil(controller.previewError)
+        XCTAssertEqual(transport.requests.map { $0.httpMethod }, ["POST", "POST", "DELETE"])
+    }
+
+    func testPreviewOpenRefusalReleasesAudioWithoutFallbackToLive() async {
+        transport.responses = [response(503, json: #"{"error":"preview_unavailable"}"#)]
+        await controller.startPreview(voice: "")
+        XCTAssertEqual(controller.previewError, SessionFailure.voiceUnavailable.message)
+        XCTAssertTrue(call.hungUp)
+        XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertEqual(controller.previewState, .idle)
     }
 
     // MARK: Helpers

@@ -8,6 +8,7 @@ import { TaskWatcher } from "../../core/announcements.ts";
 import { systemClock } from "../../core/clock.ts";
 import { ShellState } from "../../core/shellState.ts";
 import { TaskSummaries } from "../../core/taskSummaries.ts";
+import { VoicePreferences } from "../../core/voicePreferences.ts";
 import { VoiceSessionManager } from "../../core/voiceSessions.ts";
 import { VoiceTasks } from "../../core/voiceTasks.ts";
 import type { ApiServerOptions, RunningApiServer } from "../../ports/apiServer.ts";
@@ -46,7 +47,10 @@ export interface CodexVoiceSettings {
 
 /** The Codex voice engine and the quota of the plan it draws from. */
 export interface CodexVoice {
-  engine: VoiceEngine;
+  engine: VoiceEngine & {
+    listModels(): Promise<{ model: string; efforts: string[] }[]>;
+    listVoices(): Promise<string[]>;
+  };
   quota: PlanQuota;
 }
 
@@ -167,7 +171,12 @@ export async function runServe({
   });
   const voiceSessions = new VoiceSessionManager({
     engine,
-    plan: { engine: codex.engine, quota: codex.quota, minPercentLeft: minPlanQuotaPercent },
+    plan: {
+      listVoices: () => codex.engine.listVoices(),
+      engine: codex.engine,
+      quota: codex.quota,
+      minPercentLeft: minPlanQuotaPercent,
+    },
     shell,
     tasks: new VoiceTasks({ backend, registry, shell, summaries, clock, newId, log: out }),
     announcements: queue,
@@ -190,6 +199,12 @@ export async function runServe({
       clientIpHeader,
     } = config.server ?? {};
     server = await startServer({
+      preferences: new VoicePreferences(
+        store,
+        { codexModel, codexReasoningEffort },
+        () => codex.engine.listModels(),
+        () => codex.engine.listVoices(),
+      ),
       host,
       port,
       ...(clientIpHeader ? { clientIpHeader } : {}),

@@ -34,15 +34,86 @@ export interface CodexLiveEngineOptions extends CodexAppServerOptions {
 /** OpenAI may take this long to answer the offer (spec #15, `POST /sessions`). */
 const SDP_ANSWER_TIMEOUT_MS = 15_000;
 
+type ModelChoice = { model: string; efforts: string[] };
+
+async function readModels(rpc: CodexRpc): Promise<ModelChoice[]> {
+  const models = new Map<string, Set<string>>();
+  const seen = new Set<string>();
+  let cursor: string | null = null;
+  while (true) {
+    const page = await rpc.request("model/list", { cursor, includeHidden: false });
+    if (!Array.isArray(page?.data)) throw new Error("Invalid Codex model list.");
+    for (const item of page.data) {
+      const model = item?.model;
+      if (item?.hidden || typeof model !== "string" || !model.trim()) continue;
+      if (!Array.isArray(item.supportedReasoningEfforts)) continue;
+      const efforts = models.get(model) ?? new Set<string>();
+      for (const choice of item.supportedReasoningEfforts) {
+        const effort = choice?.reasoningEffort;
+        if (typeof effort === "string" && effort.trim()) efforts.add(effort);
+      }
+      if (efforts.size > 0) models.set(model, efforts);
+    }
+    cursor = page.nextCursor ?? null;
+    if (cursor === null) break;
+    if (typeof cursor !== "string" || seen.has(cursor))
+      throw new Error("Invalid Codex model cursor.");
+    seen.add(cursor);
+  }
+  return Array.from(models, ([model, efforts]) => ({ model, efforts: [...efforts] }));
+}
+
+async function readVoices(rpc: CodexRpc): Promise<string[]> {
+  const response = await rpc.request("thread/realtime/listVoices", {});
+  // The defaults and voice lists for older protocols do not apply to a V3 session.
+  const voices = response?.voices?.v3;
+  if (!Array.isArray(voices)) return [];
+  return [
+    ...new Set(
+      voices.filter((voice): voice is string => typeof voice === "string" && voice.trim() !== ""),
+    ),
+  ];
+}
+
 export class CodexLiveEngine implements VoiceEngine {
   readonly model = "gpt-live-1-codex";
   readonly billing = "plan_quota";
   /** No money leaves: the minutes draw from the plan's quota. */
   readonly usdPerMinute = 0;
   private readonly options: CodexLiveEngineOptions;
+  private pendingModels?: Promise<ModelChoice[]>;
+  private pendingVoices?: Promise<string[]>;
 
   constructor(options: CodexLiveEngineOptions) {
     this.options = options;
+  }
+
+  listModels(): Promise<ModelChoice[]> {
+    this.pendingModels ??= this.loadChoices(readModels, "model").finally(() => {
+      this.pendingModels = undefined;
+    });
+    return this.pendingModels;
+  }
+
+  listVoices(): Promise<string[]> {
+    this.pendingVoices ??= this.loadChoices(readVoices, "voice").finally(() => {
+      this.pendingVoices = undefined;
+    });
+    return this.pendingVoices;
+  }
+
+  private async loadChoices<T>(read: (rpc: CodexRpc) => Promise<T>, kind: string): Promise<T> {
+    const rpc = await startPinnedCodex(this.options);
+    try {
+      return await withTimeout(
+        this.options.clock,
+        ANSWER_TIMEOUT_MS,
+        read(rpc),
+        `codex did not return the ${kind} list in time`,
+      );
+    } finally {
+      rpc.close();
+    }
   }
 
   async openSession(
@@ -64,14 +135,15 @@ export class CodexLiveEngine implements VoiceEngine {
           ephemeral: true,
           sandbox: "read-only",
           approvalPolicy: "never",
-          model: this.options.threadModel,
+          model: request.codexModel ?? this.options.threadModel,
           config: {
             features: { shell_tool: false },
             // Codex starts the delegated turns itself: the effort is set on the thread.
-            model_reasoning_effort: this.options.threadReasoningEffort,
+            model_reasoning_effort:
+              request.codexReasoningEffort ?? this.options.threadReasoningEffort,
           },
           developerInstructions: request.instructions,
-          dynamicTools: request.tools.map((tool) => ({
+          dynamicTools: (request.preview ? [] : request.tools).map((tool) => ({
             type: "function",
             name: tool.name,
             description: tool.description,
@@ -82,7 +154,13 @@ export class CodexLiveEngine implements VoiceEngine {
       );
       const threadId = started?.thread?.id;
       if (typeof threadId !== "string") throw new Error("no thread id");
-      const session = new CodexLiveSession({ ...this.options, rpc, threadId, onEvent });
+      const session = new CodexLiveSession({
+        ...this.options,
+        rpc,
+        threadId,
+        onEvent,
+        preview: request.preview,
+      });
       await session.start(request);
       return session;
     } catch (error) {
@@ -94,6 +172,7 @@ export class CodexLiveEngine implements VoiceEngine {
 }
 
 interface CodexLiveSessionOptions extends CodexLiveEngineOptions {
+  preview?: boolean;
   rpc: CodexRpc;
   threadId: string;
   onEvent: (event: VoiceEvent) => void;
@@ -133,6 +212,7 @@ class CodexLiveSession implements VoiceSession {
       outputModality: "audio",
       transport: { type: "webrtc", sdp: request.sdpOffer },
       version: "v3",
+      ...(request.codexVoice ? { voice: request.codexVoice } : {}),
       clientManagedHandoffs: true,
       includeStartupContext: false,
       // Replaces Codex's own voice prompt (a coding companion) with ours.
@@ -145,15 +225,26 @@ class CodexLiveSession implements VoiceSession {
       Promise.all([realtime, sdp]),
       "codex did not answer the voice offer in time",
     );
+    if (this.ended) throw new Error("Codex closed before the session opened.");
     this.sdpAnswer = answer;
     this.opened = true;
   }
 
-  speak(text: string): void {
+  speak(text: string): void | Promise<void> {
     if (this.ended) return;
-    this.rpc
-      .request("thread/realtime/appendSpeech", { threadId: this.threadId, text })
-      .catch(() => {});
+    const speech = this.rpc.request("thread/realtime/appendSpeech", {
+      threadId: this.threadId,
+      text,
+    });
+    if (this.options.preview) {
+      return withTimeout(
+        this.options.clock,
+        ANSWER_TIMEOUT_MS,
+        speech,
+        "Codex did not accept the preview phrase in time.",
+      ).then(() => {});
+    }
+    speech.catch(() => {});
   }
 
   resolveToolCall(callId: string, result: unknown): void {
@@ -184,6 +275,7 @@ class CodexLiveSession implements VoiceSession {
 
   private answerRequest(method: string, params: WireJson, reply: (result: WireJson) => void) {
     if (method === "item/tool/call" && params?.threadId === this.threadId) {
+      if (this.options.preview) return reply({ success: false, contentItems: [] });
       const callId = params.callId;
       if (typeof callId !== "string" || typeof params.tool !== "string") {
         return reply({ success: false, contentItems: [] });
@@ -203,17 +295,22 @@ class CodexLiveSession implements VoiceSession {
 
   private receive(method: string, params: WireJson) {
     if (params?.threadId !== this.threadId) return;
+    if (
+      this.options.preview &&
+      method !== "thread/realtime/sdp" &&
+      method !== "thread/realtime/error" &&
+      method !== "thread/realtime/closed"
+    )
+      return;
     switch (method) {
       case "thread/realtime/sdp":
         if (typeof params.sdp === "string") this.resolveSdp(params.sdp);
         return;
       case "thread/realtime/transcript/delta":
         if (typeof params.delta !== "string" || params.delta === "") return;
-        this.options.onEvent(
-          params.role === "user"
-            ? { type: "speech", speaker: "user", text: params.delta }
-            : { type: "speech", speaker: "assistant" },
-        );
+        if (params.role === "user" || params.role === "assistant") {
+          this.options.onEvent({ type: "speech", speaker: params.role, text: params.delta });
+        }
         return;
       case "item/completed": {
         const spoken = speakableAnswer(params.item);

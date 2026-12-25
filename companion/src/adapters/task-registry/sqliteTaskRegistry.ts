@@ -9,7 +9,12 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ConfigError } from "../../ports/configStore.ts";
 import type { TaskSummary } from "../../ports/summarizer.ts";
-import type { FollowedTask, TaskRegistry, UsageRecord } from "../../ports/taskRegistry.ts";
+import type {
+  AssistantTranscript,
+  FollowedTask,
+  TaskRegistry,
+  UsageRecord,
+} from "../../ports/taskRegistry.ts";
 import type { VoiceBilling } from "../../ports/voiceEngine.ts";
 
 export const TASK_REGISTRY_FILE = "tasks.sqlite";
@@ -47,6 +52,22 @@ const MIGRATIONS = [
   // Minutes on a ChatGPT plan cost no money (#56); the records before were all in dollars.
   `ALTER TABLE usage_records ADD COLUMN billing TEXT NOT NULL DEFAULT 'usd'
      CHECK (billing IN ('usd', 'plan_quota'))`,
+  `CREATE TABLE assistant_transcripts (
+     id TEXT PRIMARY KEY,
+     device_id TEXT NOT NULL,
+     started_at TEXT NOT NULL,
+     truncated INTEGER NOT NULL,
+     text TEXT NOT NULL
+   );
+   CREATE INDEX transcripts_by_device ON assistant_transcripts (device_id, started_at);
+   CREATE INDEX transcripts_by_date ON assistant_transcripts (started_at);
+   CREATE TRIGGER limit_transcripts AFTER INSERT ON assistant_transcripts
+   BEGIN
+     DELETE FROM assistant_transcripts WHERE rowid IN (
+       SELECT rowid FROM assistant_transcripts WHERE device_id = NEW.device_id
+       ORDER BY started_at DESC, rowid DESC LIMIT -1 OFFSET 100
+     );
+   END`,
 ];
 
 interface Row {
@@ -189,6 +210,58 @@ export class SqliteTaskRegistry implements TaskRegistry {
       minutes: row.minutes,
       estimatedCostUsd: row.estimated_cost_usd,
     }));
+  }
+
+  saveTranscript(deviceId: string, transcript: AssistantTranscript) {
+    this.db
+      .prepare(`INSERT INTO assistant_transcripts (device_id, id, started_at, truncated, text)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`)
+      .run(
+        deviceId,
+        transcript.id,
+        transcript.startedAt,
+        Number(transcript.truncated),
+        transcript.text,
+      );
+  }
+
+  transcripts(deviceId: string) {
+    const rows = this.db
+      .prepare(`SELECT id, started_at AS startedAt, truncated FROM assistant_transcripts
+      WHERE device_id = ? ORDER BY started_at DESC, rowid DESC`)
+      .all(deviceId);
+    return rows.map((row) => ({
+      id: String(row.id),
+      startedAt: String(row.startedAt),
+      truncated: Boolean(row.truncated),
+    }));
+  }
+
+  transcript(deviceId: string, id: string) {
+    const row = this.db
+      .prepare(`SELECT started_at, truncated, text FROM assistant_transcripts
+      WHERE device_id = ? AND id = ?`)
+      .get(deviceId, id);
+    return row === undefined
+      ? null
+      : {
+          id,
+          startedAt: String(row.started_at),
+          truncated: Boolean(row.truncated),
+          text: String(row.text),
+        };
+  }
+
+  deleteTranscript(deviceId: string, id: string) {
+    return (
+      this.db
+        .prepare("DELETE FROM assistant_transcripts WHERE device_id = ? AND id = ?")
+        .run(deviceId, id).changes > 0
+    );
+  }
+
+  purgeTranscripts(cutoff: string) {
+    this.db.prepare("DELETE FROM assistant_transcripts WHERE started_at <= ?").run(cutoff);
   }
 
   close(): void {
