@@ -150,35 +150,47 @@ struct VoiceSettingsView: View {
 
     @ViewBuilder
     private var preview: some View {
-        if session.previewState == .idle {
-            Button("Écouter la voix", systemImage: "play.circle.fill") {
-                let voice = model.draft.codexVoice
-                Task { await session.startPreview(voice: voice) }
-            }
-            .disabled(session.state != .idle)
-            if session.state != .idle {
-                Text("Termine la conversation pour écouter la voix.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            } else if let message = session.previewError {
-                Text(message).font(.footnote).foregroundStyle(.red)
-            }
-        } else {
-            Button(action: stopPreview) {
-                HStack {
+        HStack(spacing: 12) {
+            if session.previewState == .idle {
+                Button("Écouter la voix", systemImage: "play.circle.fill") {
+                    let voice = model.draft.codexVoice
+                    Task { await session.startPreview(voice: voice) }
+                }
+            } else {
+                Button(action: stopPreview) {
                     Label("Arrêter", systemImage: "stop.circle.fill")
-                    Spacer()
-                    if session.previewState == .playing {
-                        Image(systemName: "waveform")
-                            .symbolEffect(.variableColor.iterative, options: .repeating)
-                            .accessibilityHidden(true)
-                        Text("Aperçu en cours")
-                    } else {
-                        ProgressView().controlSize(.small)
-                        Text(session.previewState == .stopping ? "Arrêt…" : "Connexion…")
-                    }
+                }
+                .disabled(session.previewState == .stopping)
+                if session.previewState == .playing {
+                    Image(systemName: "waveform")
+                        .symbolEffect(.variableColor.iterative, options: .repeating)
+                        .accessibilityLabel("Aperçu en cours")
+                } else {
+                    ProgressView().controlSize(.small)
+                        .accessibilityLabel(session.previewState == .stopping ? "Arrêt en cours" : "Connexion en cours")
                 }
             }
-            .disabled(session.previewState == .stopping)
+            Spacer(minLength: 0)
+            Button {
+                session.togglePreviewSpeaker()
+            } label: {
+                Image(systemName: session.previewSpeaker ? "speaker.wave.3.fill" : "speaker.fill")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(session.previewSpeaker ? Color.white : Color.primary)
+                    .frame(width: 44, height: 44)
+                    .background(session.previewSpeaker ? Color.indigo : Color.secondary.opacity(0.14), in: Circle())
+            }
+            .accessibilityLabel("Haut-parleur de l’aperçu")
+            .accessibilityValue(session.previewSpeaker ? "Activé" : "Désactivé")
+            .disabled(session.previewState != .idle && session.previewState != .playing)
+        }
+        .buttonStyle(.borderless)
+        .disabled(session.state != .idle)
+        if session.state != .idle {
+            Text("Termine la conversation pour écouter la voix.")
+                .font(.footnote).foregroundStyle(.secondary)
+        } else if let message = session.previewError {
+            Text(message).font(.footnote).foregroundStyle(.red)
         }
     }
 

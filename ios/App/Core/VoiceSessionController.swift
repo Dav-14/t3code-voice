@@ -174,6 +174,7 @@ final class VoiceSessionController: ObservableObject {
 
     @Published private(set) var previewState: PreviewState = .idle
     @Published private(set) var previewError: String?
+    @Published private(set) var previewSpeaker = false
     private var previewTimeout: Task<Void, Never>?
     private var openingPreview = false
 
@@ -410,6 +411,22 @@ final class VoiceSessionController: ObservableObject {
 // Share the audio reservation with every live entry point, including Siri. Preview
 // events never reach the live transcript, microphone controls or Live Activity.
 extension VoiceSessionController {
+    func togglePreviewSpeaker() {
+        guard state == .idle else { return }
+        if previewState == .idle {
+            previewSpeaker.toggle()
+        } else if previewState == .playing, let call {
+            do {
+                try call.setSpeaker(!previewSpeaker)
+                previewSpeaker = call.outputIsSpeaker
+                previewError = nil
+            } catch {
+                previewSpeaker = call.outputIsSpeaker
+                previewError = "Impossible de changer la sortie audio. Vérifie tes écouteurs et réessaie."
+            }
+        }
+    }
+
     func startPreview(voice: String) async {
         guard state == .idle, previewState == .idle, client.isPaired else { return }
         previewError = nil
@@ -421,6 +438,7 @@ extension VoiceSessionController {
         }
 
         previewState = .connecting
+        let requestedSpeaker = previewSpeaker
         let call = makeCall()
         self.call = call
         do {
@@ -429,6 +447,8 @@ extension VoiceSessionController {
                 await self.handlePreview(event, from: call)
             }
             guard call === self.call else { return }
+            if requestedSpeaker { try call.setSpeaker(true) }
+            previewSpeaker = call.outputIsSpeaker
             openingPreview = true
             let opened: OpenedSession
             do {
@@ -460,6 +480,7 @@ extension VoiceSessionController {
     }
 
     func stopPreview() async {
+        previewSpeaker = false
         previewError = nil
         await finishPreview(error: nil)
     }
@@ -467,6 +488,8 @@ extension VoiceSessionController {
     private func handlePreview(_ event: VoiceCallEvent, from call: VoiceCall) async {
         guard call === self.call else { return }
         switch event {
+        case .routeChanged:
+            previewSpeaker = call.outputIsSpeaker
         case .previewConnected:
             guard previewState == .connecting, let session else { return }
             do {
@@ -488,6 +511,7 @@ extension VoiceSessionController {
     private func finishPreview(error: SessionFailure?) async {
         guard previewState != .idle, previewState != .stopping else { return }
         let waitingForAuth = previewState == .authenticating
+        previewSpeaker = false
         previewState = .stopping
         previewTimeout?.cancel()
         previewTimeout = nil

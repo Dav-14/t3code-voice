@@ -104,6 +104,10 @@ final class WebRTCCall: NSObject, VoiceCall {
     }
 
     func setSpeaker(_ on: Bool) throws {
+        if previewFactory != nil {
+            try AVAudioSession.sharedInstance().overrideOutputAudioPort(on ? .speaker : .none)
+            return
+        }
         let audio = RTCAudioSession.sharedInstance()
         audio.lockForConfiguration()
         defer { audio.unlockForConfiguration() }
@@ -127,6 +131,7 @@ final class WebRTCCall: NSObject, VoiceCall {
 
     /// Reports the AirPods taken out, and the stem pressed when iOS passes it to the app.
     private func watchHeadset(observer: CallObserver) {
+        let isPreview = previewFactory != nil
         routeObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification,
             object: nil,
@@ -137,7 +142,11 @@ final class WebRTCCall: NSObject, VoiceCall {
                 .flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
             let previous = info[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
             let outputs = previous?.outputs.map(\.portType) ?? []
-            if AudioRoute.headsetLost(reason: reason, previousOutputs: outputs) { observer?.report(.headsetLost) }
+            if AudioRoute.headsetLost(reason: reason, previousOutputs: outputs) {
+                observer?.report(.headsetLost)
+            } else if isPreview {
+                observer?.report(.routeChanged)
+            }
         }
         guard previewFactory == nil else { return }
         // On iOS the system mutes the input itself on a stem press, then posts this. Best
@@ -182,6 +191,7 @@ final class WebRTCCall: NSObject, VoiceCall {
         guard audioActive else { return }
         audioActive = false
         if previewFactory != nil {
+            try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
             previewFactory = nil
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             return
@@ -195,7 +205,9 @@ final class WebRTCCall: NSObject, VoiceCall {
 
     private func activatePreview(observer: CallObserver) throws {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .spokenAudio)
+        // iOS requires playAndRecord for a speaker override. PreviewAudioDevice
+        // still opens only the output node and rejects all recording requests.
+        try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP])
         try session.setActive(true)
         audioActive = true
         let device = PreviewAudioDevice { [weak observer] in observer?.report(.lost) }

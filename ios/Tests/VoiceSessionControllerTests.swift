@@ -587,6 +587,50 @@ final class VoiceSessionControllerTests: XCTestCase {
 
     // MARK: Voice preview
 
+    func testPreviewSpeakerWorksBeforeAndDuringPlaybackWithoutChangingLiveAudio() async {
+        transport.responses = [opened, response(204), response(204)]
+        controller.togglePreviewSpeaker()
+        XCTAssertTrue(controller.previewSpeaker)
+        XCTAssertTrue(calls.isEmpty)
+        await controller.startPreview(voice: "marin")
+        XCTAssertTrue(call.receiveOnly)
+        XCTAssertTrue(call.speakerOn)
+        await call.emit(.previewConnected)
+        controller.togglePreviewSpeaker()
+        XCTAssertFalse(call.speakerOn)
+        controller.togglePreviewSpeaker()
+        await call.leaveSpeaker()
+        XCTAssertFalse(controller.previewSpeaker)
+        controller.togglePreviewSpeaker()
+        XCTAssertTrue(call.speakerOn)
+        XCTAssertFalse(controller.speaker)
+        XCTAssertTrue(feedback.shown.isEmpty)
+        await controller.stopPreview()
+        XCTAssertFalse(controller.previewSpeaker)
+    }
+
+    func testPreviewReportsFailedRouteChangeWithoutStartingAnotherSample() async {
+        transport.responses = [opened, response(204), response(204)]
+        await controller.startPreview(voice: "")
+        await call.emit(.previewConnected)
+        call.speakerError = VoiceCallError.failed
+        controller.togglePreviewSpeaker()
+        XCTAssertFalse(controller.previewSpeaker)
+        XCTAssertNotNil(controller.previewError)
+        XCTAssertEqual(controller.previewState, .playing)
+        XCTAssertEqual(transport.requests.count, 2)
+        await controller.stopPreview()
+        XCTAssertNil(controller.previewError)
+    }
+
+    func testPreviewSpeakerCannotChangeALiveCall() async {
+        await startLiveSession()
+        controller.togglePreviewSpeaker()
+        XCTAssertFalse(controller.previewSpeaker)
+        XCTAssertFalse(call.speakerOn)
+        await controller.end()
+    }
+
     func testPreviewOnlyPlaysTheDraftOnceConnectedAndKeepsLiveHistorySeparate() async throws {
         transport.responses = [opened, response(204), response(204)]
         await controller.startPreview(voice: "marin")

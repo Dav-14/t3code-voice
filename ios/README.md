@@ -41,7 +41,10 @@ cannot set the audio engine’s silence threshold or guarantee interruption timi
 Select a voice (including **Par défaut**) and tap **Écouter la voix**. After Face ID
 or the device passcode, the companion asks Codex to say a short French phrase.
 Each preview uses Codex quota. It leaves the draft unsaved and creates no history.
-Playback uses the media output, including the loudspeaker when no headset is connected.
+Tap the speaker beside **Écouter la voix** before or during a sample to switch
+between the iPhone loudspeaker and the receiver or connected headphones. Indigo
+means loudspeaker. Each finished preview resets this choice. Live calls have
+their own speaker control.
 
 Tap **Arrêter**, change voice, close settings or put the app in the background to
 stop. The preview has a 15-second limit. The companion provides no end-of-speech
