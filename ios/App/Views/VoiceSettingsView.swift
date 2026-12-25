@@ -6,6 +6,7 @@ struct VoiceSettingsView: View {
     @EnvironmentObject private var session: VoiceSessionController
     @StateObject private var model: VoiceSettingsModel
     @State private var confirmDiscard = false
+    @State private var showRepositories = false
 
     init(model: VoiceSettingsModel) {
         _model = StateObject(wrappedValue: model)
@@ -41,6 +42,9 @@ struct VoiceSettingsView: View {
                     Button("Abandonner", role: .destructive) { dismiss() }
                     Button("Continuer à modifier", role: .cancel) {}
                 }
+        }
+        .sheet(isPresented: $showRepositories) {
+            RepositorySettingsView(model: model.makeRepositorySettingsModel())
         }
         .onChange(of: model.draft.codexVoice) { stopPreview() }
         .onChange(of: scenePhase) { if scenePhase == .background { stopPreview() } }
@@ -82,7 +86,17 @@ struct VoiceSettingsView: View {
                 instructions
                 reasoning
                 Section {
-                    Button("Rétablir les réglages par défaut") { model.reset() }
+                    Button("Compétences et Brain", systemImage: "folder.badge.gearshape") {
+                        stopPreview()
+                        showRepositories = true
+                    }
+                } header: {
+                    Text("Dépôts GitHub")
+                } footer: {
+                    Text("Ces choix facultatifs s’enregistrent séparément. Le compagnon propose les dépôts configurés sur le serveur.")
+                }
+                Section {
+                    Button("Rétablir les réglages vocaux par défaut") { model.reset() }
                         .disabled(model.draft == response.defaults)
                 } footer: {
                     Text("Appuie sur Enregistrer pour appliquer les modifications.")

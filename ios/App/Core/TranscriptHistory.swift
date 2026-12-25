@@ -16,7 +16,7 @@ enum TranscriptExport: Equatable {
 
     var message: String {
         switch self {
-        case .prepared: "Copie privée préparée sur le compagnon. L’import dans le Brain est une étape séparée."
+        case .prepared: "Archive privée prête. Aucune connaissance n’a été validée automatiquement."
         case .unavailable: "Export indisponible. Vérifie la configuration du compagnon avant de réessayer."
         case .conflict: "Une autre version existe déjà. Vérifie la copie sur le compagnon. Aucun remplacement effectué."
         case .expired: "Cette transcription a expiré ou a été supprimée."

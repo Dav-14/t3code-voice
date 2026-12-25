@@ -50,7 +50,7 @@ struct TranscriptHistoryView: View {
                             }
                         }
                     } footer: {
-                        Text("Le compagnon conserve les réponses de T3 pendant 30 jours maximum. Les 100 dernières conversations enregistrées sont affichées ici.")
+                        Text("Le compagnon conserve les réponses de T3 pendant 30 jours maximum. Les 100 dernières conversations enregistrées sont affichées ici. Les archives privées du Brain sont conservées séparément.")
                     }
                 }
             }
@@ -157,17 +157,20 @@ private struct TranscriptDetail: View {
                     .foregroundStyle(result == .prepared ? Color.green : Color.secondary)
             }
             if exportResult?.canRetry ?? true {
+                Text("Pour une ancienne conversation ou un nouvel essai après un échec de l’archivage automatique.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                 Button {
                     confirmExport = true
                 } label: {
-                    Label(exportResult == nil ? "Conserver dans le Brain" : "Réessayer l’export",
+                    Label(exportResult == nil ? "Archiver manuellement pour le Brain" : "Réessayer l’export",
                           systemImage: "tray.and.arrow.down")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(deleting)
                 .confirmationDialog(
-                    "Préparer une copie pour le Brain ?",
+                    "Archiver ces réponses pour le Brain ?",
                     isPresented: $confirmExport,
                     titleVisibility: .visible
                 ) {
@@ -176,7 +179,7 @@ private struct TranscriptDetail: View {
                     }
                     Button("Annuler", role: .cancel) {}
                 } message: {
-                    Text("Les réponses peuvent contenir des informations privées. Le compagnon conservera une copie séparée, même après suppression ou expiration de cet historique.")
+                    Text("Le texte brut des réponses peut contenir des informations privées. L’archive reste disponible après suppression ou expiration de l’historique. Aucune connaissance n’est validée automatiquement.")
                 }
             }
         }
