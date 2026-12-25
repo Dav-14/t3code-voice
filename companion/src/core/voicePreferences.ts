@@ -8,7 +8,12 @@ function valid(value: unknown): value is VoiceSettings {
   if (!value || typeof value !== "object") return false;
   const s = value as VoiceSettings;
   return (
-    Object.keys(s).length === 5 &&
+    Object.keys(s).length === (Object.hasOwn(s, "assistantName") ? 6 : 5) &&
+    (s.assistantName === undefined ||
+      (typeof s.assistantName === "string" &&
+        s.assistantName.length <= 32 &&
+        (s.assistantName === "" ||
+          /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ’'._-]*$/u.test(s.assistantName)))) &&
     ["minimal", "concise", "detailed"].includes(s.verbosity) &&
     typeof s.instructions === "string" &&
     s.instructions.length <= 1200 &&
@@ -36,6 +41,7 @@ export class VoicePreferences {
   ) {
     this.store = store;
     this.defaults = {
+      assistantName: "",
       verbosity: "minimal",
       instructions: INSTRUCTIONS,
       codexModel: config.codexModel,
@@ -79,7 +85,9 @@ export class VoicePreferences {
       !(await this.voices()).includes(value.codexVoice)
     )
       return false;
+    const assistantName = value.assistantName?.trim() ?? current.assistantName ?? "";
     const reset =
+      assistantName === "" &&
       sameReasoning(value, this.defaults) &&
       value.codexVoice === "" &&
       value.verbosity === this.defaults.verbosity &&
@@ -89,7 +97,11 @@ export class VoicePreferences {
         if (device.id !== id || device.revokedAt !== null) return device;
         const updated = { ...device };
         if (reset) delete updated.voiceSettings;
-        else updated.voiceSettings = value;
+        else
+          updated.voiceSettings =
+            assistantName || value.assistantName !== undefined
+              ? { ...value, assistantName }
+              : value;
         return updated;
       }),
     );

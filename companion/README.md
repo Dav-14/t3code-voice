@@ -68,6 +68,11 @@ Routes:
 - `PUT /voice-settings` accepts the complete settings object. It returns `204` on
   success or `400` with `invalid_voice_settings` for invalid choices. Send the
   `defaults` object to remove the override. Changes apply at the next session.
+  - `assistantName` is the assistant’s display name for this pairing and its name
+    in the next voice session. Use up to 32 UTF-16 units, beginning with a letter
+    or digit. Spaces, apostrophes, periods, underscores and hyphens are allowed.
+    An empty string restores T3 Voice. Older clients may omit the field to retain it.
+    `GET /activity` includes the name when set.
   - `verbosity` is `minimal` (default), `concise` or `detailed`.
   - `instructions` holds up to 1,200 UTF-16 code units. The voice engine receives
     these preferences alongside the companion's fixed tool and confirmation rules.

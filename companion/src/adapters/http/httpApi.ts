@@ -129,7 +129,9 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       case "GET /activity": {
         const activity = options.activity();
         if (activity === null) return sendJson(response, 503, { error: "t3_unavailable" });
-        return sendJson(response, 200, activity);
+        const name = (await options.preferences.current(deviceId))?.assistantName;
+        response.setHeader("cache-control", "no-store");
+        return sendJson(response, 200, name ? { ...activity, assistantName: name } : activity);
       }
     }
     if (path === "/voice-preview" || path.startsWith("/voice-preview/")) {

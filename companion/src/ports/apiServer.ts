@@ -3,6 +3,7 @@
 import type { AssistantTranscript, ExportTarget, TranscriptSummary } from "./taskRegistry.ts";
 
 export interface VoiceSettings {
+  assistantName?: string;
   verbosity: "minimal" | "concise" | "detailed";
   instructions: string;
   codexModel: string;

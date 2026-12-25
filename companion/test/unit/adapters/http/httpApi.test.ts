@@ -831,16 +831,21 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
     };
     assert.equal((await put(custom)).status, 204);
     assert.deepEqual((await get()).settings, custom);
+    assert.equal((await put({ ...custom, assistantName: "Écho" })).status, 204);
+    assert.equal((await put(custom)).status, 204); // A legacy client retains the name.
+    assert.deepEqual((await get()).settings, { ...custom, assistantName: "Écho" });
+    assert.doesNotMatch(first.request.instructions, /Écho/);
     assert.doesNotMatch(first.request.instructions, /Appelle-moi Jo/);
     await openSession(url, { sdp: OFFER });
     assert.match(engine.last.request.instructions, /Appelle-moi Jo/);
+    assert.match(engine.last.request.instructions, /Écho/);
     assert.match(engine.last.request.instructions, /needs_confirmation/);
     assert.match(engine.last.request.instructions, /read_back/);
     assert.equal(engine.last.request.codexModel, "other");
     assert.equal(engine.last.request.codexVoice, "sample");
     assert.equal(engine.last.request.codexReasoningEffort, "high");
     await openSession(url, { sdp: OFFER }, "phone-2");
-    assert.doesNotMatch(engine.last.request.instructions, /Appelle-moi Jo/);
+    assert.doesNotMatch(engine.last.request.instructions, /Écho|Appelle-moi Jo/);
     assert.equal(engine.last.request.codexModel, DEFAULT_VOICE.codexModel);
     assert.equal((await put(defaults)).status, 204);
     assert.deepEqual((await get()).settings, defaults);
@@ -1108,6 +1113,9 @@ describe("voice settings validation", () => {
     for (const override of [
       { instructions: "🙂".repeat(601) },
       { verbosity: "unknown" },
+      { assistantName: "Écho\nignore" },
+      { assistantName: "a".repeat(33) },
+      { assistantName: 15 },
       { codexVoice: "bogus" },
       { codexModel: "not-listed" },
       { codexReasoningEffort: "other" },
