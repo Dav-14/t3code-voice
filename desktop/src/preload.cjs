@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld("voice", {
   microphone: () => invoke("voice:microphone"),
   open: (sdp, timeZone) => invoke("voice:open", sdp, timeZone),
   mute: (muted) => invoke("voice:mute", muted),
-  end: () => invoke("voice:end"),
+  end: (snapshot) => invoke("voice:end", snapshot),
   activity: () => invoke("voice:activity"),
   settings: () => invoke("voice:settings"),
   saveSettings: (settings) => invoke("voice:save-settings", settings),

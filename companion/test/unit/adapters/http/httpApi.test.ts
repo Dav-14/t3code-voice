@@ -39,6 +39,7 @@ const ROUTES: Array<[string, string]> = [
   ["DELETE", "/voice-preview/s1"],
   ["POST", "/sessions"],
   ["POST", "/sessions/s1/events"],
+  ["GET", "/sessions/s1"],
   ["DELETE", "/sessions/s1"],
   ["PUT", "/devices/me/push"],
   ["POST", "/requests/r1/respond"],
@@ -948,6 +949,69 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
     assert.deepEqual(await (await history("phone-1")).json(), { transcripts: [] });
   });
 
+  test("phone snapshots only extend opted-in history of the same device, never replay a command or export", async () => {
+    const store = new InMemoryConfigStore();
+    store.devices = [pairedDevice(), pairedDevice({ id: "d2" })];
+    const repositories = new DeviceRepositories({
+      store,
+      sidecar: sidecarPolicy('{"d1":"org/brain","d2":"org/brain"}'),
+      skills: new RepositoryCatalog(undefined),
+      brains: new RepositoryCatalog('{"org/brain":"/private/inbox"}'),
+      archive: () => {
+        throw new Error("unexpected archive");
+      },
+    });
+    const { auth, voiceSessions, engine } = voiceApi(
+      DEFAULT_SESSION_LIMITS,
+      undefined,
+      repositories,
+    );
+    const url = await startApi({ auth, voiceSessions, repositories });
+    const { sessionId, transcriptSync } = (await (
+      await openSession(url, { sdp: OFFER })
+    ).json()) as { sessionId: string; transcriptSync?: boolean };
+    assert.equal(transcriptSync, true);
+    const detail = `${url}/transcripts/${sessionId}`;
+    const sync = (text: string, token = "phone-1") =>
+      fetch(`${detail}/sync`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+    const snapshot =
+      "Vous · Bonjour\n\nAssistant · Salut\n\nVous · Merci\n\nAssistant · Encore ?\n\nVous · oui\n\nAssistant · Suite Bearer dummy";
+    engine.last.emit({ type: "speech", speaker: "assistant", text: "Salut" });
+    engine.last.emit({ type: "speech", speaker: "user", text: "oui" });
+    engine.last.emit({ type: "speech", speaker: "assistant", text: "Sui" });
+    assert.equal((await sync(snapshot)).status, 404);
+    await voiceSessions.close("d1", sessionId);
+    assert.equal((await sync(snapshot, "phone-2")).status, 404);
+    assert.equal((await sync("not a transcript")).status, 400);
+    assert.equal((await sync(`Vous · ${"x".repeat(32768)}`)).status, 400);
+    assert.equal((await sync("Vous · oui\n\nAssistant · Salut\n\nAssistant · Suite")).status, 409);
+    assert.equal((await sync(snapshot)).status, 204);
+    assert.equal((await sync(snapshot)).status, 204);
+    assert.equal((await sync("Assistant · Salut")).status, 409);
+    const item = voiceSessions.transcript("d1", sessionId);
+    assert.equal(item?.text, snapshot.replace("dummy", "[redacted]"));
+    assert.equal(item?.status, undefined);
+    assert.equal(voiceSessions.exportTarget("d1", sessionId), null);
+    assert.equal(voiceSessions.deleteTranscript("d1", sessionId), true);
+    assert.equal((await sync(snapshot)).status, 404);
+
+    const next = (await (await openSession(url, { sdp: OFFER })).json()) as { sessionId: string };
+    engine.last.emit({ type: "speech", speaker: "assistant", text: "Salut" });
+    engine.last.emit({ type: "speech", speaker: "assistant", text: "À demain" });
+    await voiceSessions.close("d1", next.sessionId);
+    const recovered = "Vous · Bonjour\n\nAssistant · Salut\n\nVous · Bye\n\nAssistant · À demain";
+    assert.equal(
+      voiceSessions.syncTranscript("d1", next.sessionId, recovered.replace("demain", "bientôt")),
+      "conflict",
+    );
+    assert.equal(voiceSessions.syncTranscript("d1", next.sessionId, recovered), "saved");
+    assert.equal(voiceSessions.transcript("d1", next.sessionId)?.text, recovered);
+  });
+
   test("two-speaker history cannot be exported after switching to a legacy destination", async () => {
     const { auth, voiceSessions, engine } = voiceApi();
     let saves = 0;
@@ -980,6 +1044,16 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
       text: "Vous · Question\n\nAssistant · Réponse",
       exportAvailable: false,
     });
+    assert.equal(
+      (
+        await fetch(`${detail}/sync`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ text: "Vous · Question\n\nAssistant · Réponse longue" }),
+        })
+      ).status,
+      404,
+    );
     assert.equal((await fetch(`${detail}/export`, { method: "POST", headers })).status, 503);
     assert.equal(saves, 0);
   });
@@ -1041,6 +1115,40 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
     auth.revoke("phone-1");
     assert.equal(await archive(), 401);
     assert.equal(archived.length, 4);
+  });
+
+  test("session status scopes liveness to the device and identifies server restarts", async () => {
+    const { auth, voiceSessions } = voiceApi();
+    const url = await startApi({ auth, voiceSessions });
+    const { sessionId, serverInstance } = (await (
+      await openSession(url, { sdp: OFFER })
+    ).json()) as { sessionId: string; serverInstance: string };
+    assert.ok(serverInstance);
+    assert.equal((await openSession(url, { sdp: OFFER, recoverFrom: "previous" })).status, 409);
+    assert.equal((await openSession(url, { sdp: OFFER, recoverFrom: 42 })).status, 400);
+    const status = async (base: string, token: string) =>
+      (
+        await fetch(`${base}/sessions/${sessionId}`, {
+          headers: { authorization: `Bearer ${token}` },
+        })
+      ).json();
+    assert.deepEqual(await status(url, "phone-1"), { serverInstance, active: true });
+    assert.deepEqual(await status(url, "phone-2"), { serverInstance, active: false });
+    await voiceSessions.closeAll();
+    const draining = await fetch(`${url}/sessions/${sessionId}`, {
+      headers: { authorization: "Bearer phone-1" },
+    });
+    assert.equal(draining.status, 503);
+    assert.equal(draining.headers.get("cache-control"), "no-store");
+    await stopServer?.();
+    const next = voiceApi();
+    const restarted = await startApi({ auth: next.auth, voiceSessions: next.voiceSessions });
+    const result = (await status(restarted, "phone-1")) as {
+      active: boolean;
+      serverInstance: string;
+    };
+    assert.equal(result.active, false);
+    assert.notEqual(result.serverInstance, serverInstance);
   });
 
   test("an SDP offer gets the engine's SDP answer and a session id, not cached", async () => {

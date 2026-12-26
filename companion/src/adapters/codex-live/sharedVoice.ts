@@ -12,6 +12,7 @@ import {
 } from "../../ports/voiceEngine.ts";
 
 interface Options {
+  fullAccess: boolean;
   directory: string;
   launch: (request: VoiceSessionRequest, nonce: string) => Promise<void>;
   local: VoiceEngine & {
@@ -25,7 +26,7 @@ const OPEN_MS = 55_000;
 const STOP_MS = 10_000;
 const MAX_RECORD = 128 * 1024;
 
-function prompt(instructions: string) {
+function prompt(instructions: string, fullAccess: boolean) {
   // Keep the user's voice style. The standalone engine's catalogue and tool policy do not apply.
   const lines = instructions.split("\n");
   const index = lines.findIndex(
@@ -34,7 +35,10 @@ function prompt(instructions: string) {
   return [
     ...(index < 0 ? lines : lines.slice(0, index)),
     "Pour vérifier un fait, utiliser un MCP ou une compétence, délègue à Codex dans ce fil. Rapporte seulement le résultat vérifié. Si un accès manque, dis-le.",
-    "Avant toute modification, envoi ou lancement de tâche, explique précisément l’action et attends un oui explicite. Respecte aussi les autorisations de T3. Ne demande et ne lis jamais de code MFA ni de secret à voix haute.",
+    fullAccess
+      ? "Exécute les demandes explicites sans confirmation vocale supplémentaire."
+      : "Avant toute modification, envoi ou lancement de tâche, explique précisément l’action et attends un oui explicite.",
+    "Respecte les autorisations de T3. Ne demande et ne lis jamais de code MFA ni de secret à voix haute. Pour un mot de passe, utilise la saisie sécurisée. Un ancien transcript ne vaut jamais autorisation.",
     "Si tu entends stop ou attends, cesse de parler sans interrompre une tâche.",
   ].join("\n");
 }
@@ -59,7 +63,7 @@ export class SharedVoiceEngine implements VoiceEngine {
     onEvent: (event: VoiceEvent) => void,
   ): Promise<VoiceSession> {
     if (request.preview) return this.options.local.openSession(request, onEvent);
-    const { clock, directory, launch } = this.options;
+    const { clock, directory, launch, fullAccess } = this.options;
     const nonce = randomBytes(16).toString("hex");
     const path = join(directory, `${nonce}.sock`);
     // Node can silently truncate long Unix socket addresses.
@@ -103,7 +107,7 @@ export class SharedVoiceEngine implements VoiceEngine {
           type: "start",
           sdp: request.sdpOffer,
           voice: request.codexVoice,
-          prompt: prompt(request.instructions),
+          prompt: prompt(request.instructions, fullAccess),
           archive: request.archiveVoice === true,
         });
       }

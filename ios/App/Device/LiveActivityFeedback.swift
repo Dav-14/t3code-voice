@@ -28,7 +28,7 @@ final class LiveActivityFeedback: SessionFeedback {
         case .authenticating:
             break
         case .connecting:
-            start()
+            if activity == nil { start() } else { update() }
         case let .live(muted):
             content.live = true
             content.muted = muted

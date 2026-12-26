@@ -64,6 +64,8 @@ export type OpenPreviewResult =
 
 export type PreviewPlayback = "played" | "failed" | "missing";
 
+export type TranscriptSyncResult = "saved" | "invalid" | "missing" | "conflict";
+
 export interface VoiceSessions {
   openPreview(deviceId: string, sdpOffer: string, voice: string): Promise<OpenPreviewResult>;
   playPreview(deviceId: string, sessionId: string): Promise<PreviewPlayback>;
@@ -73,6 +75,7 @@ export interface VoiceSessions {
   exportTarget(deviceId: string, id: string): ExportTarget | null;
   transcripts(deviceId: string): TranscriptSummary[];
   transcript(deviceId: string, id: string): AssistantTranscript | null;
+  syncTranscript(deviceId: string, id: string, text: string): TranscriptSyncResult;
   deleteTranscript(deviceId: string, id: string): boolean;
   /**
    * Opens a session for the device with its SDP offer. A session the device still has open
@@ -81,7 +84,7 @@ export interface VoiceSessions {
   open(deviceId: string, request: OpenSessionRequest): Promise<OpenSessionResult>;
   /** Ends the device's session. False when the device has no session with this id. */
   close(deviceId: string, sessionId: string): Promise<boolean>;
-  /** An event from the app about its session. False when the device has no session with this id. */
+  sessionState(deviceId: string, sessionId: string): "active" | "inactive" | "restarting";
   handleEvent(deviceId: string, sessionId: string, event: SessionEvent): boolean;
 }
 
@@ -89,6 +92,7 @@ export interface VoiceSessions {
 export type SessionEvent = "mute" | "unmute";
 
 export interface OpenSessionRequest {
+  recovery?: boolean;
   archiveVoice?: boolean;
   exportTarget?: ExportTarget;
   skillsDirectory?: string;
@@ -100,6 +104,7 @@ export interface OpenSessionRequest {
 }
 
 export type OpenSessionResult =
+  | { status: "busy" }
   | { status: "opened"; sessionId: string; sdpAnswer: string }
   /** No voice engine is configured (no OpenAI key). */
   | { status: "unavailable" }

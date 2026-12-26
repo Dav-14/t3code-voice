@@ -23,7 +23,7 @@ const request: VoiceSessionRequest = {
   tools: [],
 };
 
-function fixture(t: TestContext, launch: (path: string) => Promise<void>) {
+function fixture(t: TestContext, launch: (path: string) => Promise<void>, fullAccess = false) {
   const directory = mkdtempSync(join(tmpdir(), "voice-"));
   const events: VoiceEvent[] = [];
   const clock = new FakeClock();
@@ -37,6 +37,7 @@ function fixture(t: TestContext, launch: (path: string) => Promise<void>) {
   });
   const engine = new SharedVoiceEngine({
     directory,
+    fullAccess,
     clock,
     local,
     async launch(_input, nonce) {
@@ -76,6 +77,32 @@ async function connect(t: TestContext, path: string) {
       return JSON.parse(next.value);
     },
   };
+}
+
+for (const fullAccess of [false, true]) {
+  test(`socket prompt respects full access = ${fullAccess}`, async (t) => {
+    let peer!: Awaited<ReturnType<typeof connect>>;
+    const started = onceSignal();
+    const connection = fixture(
+      t,
+      async (path) => {
+        peer = await connect(t, path);
+        started.resolve();
+      },
+      fullAccess,
+    );
+    const opening = connection.open();
+    await started.promise;
+    const { prompt } = await peer.read();
+    peer.socket.write('{"type":"sdp","sdp":"v=0 answer"}\n');
+    await opening;
+    assert.match(prompt, /autorisations de T3/);
+    assert.match(prompt, /secret à voix haute/);
+    assert.equal(prompt.includes("attends un oui explicite"), !fullAccess);
+    assert.equal(prompt.includes("sans confirmation vocale supplémentaire"), fullAccess);
+    if (fullAccess) assert.doesNotMatch(prompt, /confirmations et relectures obligatoires/);
+    peer.socket.end();
+  });
 }
 
 test("a single dedicated connection carries the offer, both voices and the close handshake", async (t) => {

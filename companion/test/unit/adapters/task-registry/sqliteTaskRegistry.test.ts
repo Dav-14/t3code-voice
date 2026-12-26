@@ -243,6 +243,37 @@ describe("Assistant transcripts", () => {
     registry.close();
   });
 
+  test("history sync preserves incomplete status and cannot overwrite a concurrent edit or revive a deleted call", async () => {
+    const path = join(await privateDir(), "tasks.sqlite");
+    const first = SqliteTaskRegistry.open(path);
+    const record = {
+      id: "session",
+      startedAt: "2026-10-25T10:00:00.000Z",
+      truncated: false,
+      text: "Vous · Bonjour",
+      bothSpeakers: true as const,
+    };
+    first.checkpointTranscript("phone", record);
+    first.close();
+    const registry = SqliteTaskRegistry.open(path);
+    registry.recoverTranscripts();
+    const text = `${record.text}\n\nAssistant · Salut`;
+    assert.equal(registry.extendTranscript("other", record.id, record.text, text), false);
+    assert.equal(registry.extendTranscript("phone", record.id, record.text, text), true);
+    assert.equal(registry.extendTranscript("phone", record.id, record.text, "different"), false);
+    assert.deepEqual(registry.transcript("phone", record.id), {
+      ...record,
+      text,
+      status: "incomplete",
+    });
+    assert.equal(registry.nextExport(), null);
+    registry.deleteTranscript("phone", record.id);
+    assert.equal(registry.extendTranscript("phone", record.id, text, text), false);
+    registry.saveTranscript("phone", { ...record, bothSpeakers: undefined });
+    assert.equal(registry.extendTranscript("phone", record.id, record.text, text), false);
+    registry.close();
+  });
+
   test("survive restarts, are scoped to one device and expire at the cutoff", async () => {
     const path = join(await privateDir(), "tasks.sqlite");
     const first = SqliteTaskRegistry.open(path);

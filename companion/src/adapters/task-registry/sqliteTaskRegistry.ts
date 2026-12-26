@@ -341,6 +341,16 @@ export class SqliteTaskRegistry implements TaskRegistry {
         };
   }
 
+  extendTranscript(deviceId: string, id: string, expected: string, text: string) {
+    return (
+      this.db
+        .prepare(`UPDATE assistant_transcripts SET text = ?
+      WHERE device_id = ? AND id = ? AND text = ? AND both_speakers = 1
+        AND truncated = 0 AND export_name IS NULL`)
+        .run(text, deviceId, id, expected).changes === 1
+    );
+  }
+
   deleteTranscript(deviceId: string, id: string) {
     return this.transaction(() => {
       this.db

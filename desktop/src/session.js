@@ -43,14 +43,25 @@ export function createSession(companion) {
       return result;
     },
 
-    end() {
+    end(snapshot) {
       const current = call;
       if (!current) return Promise.resolve();
       current.closing ??= (async () => {
         // Keep the request alive so a late 201 can still be cleaned up on the companion.
         const answer = await current.opening.catch(() => null);
         await current.operations;
-        if (answer) await companion.close(answer.id);
+        if (!answer) return;
+        // The renderer cannot select the destination or opt a call into recovery.
+        const recover =
+          answer.transcriptSync === true &&
+          typeof snapshot === "string" &&
+          snapshot.length > 0 &&
+          snapshot.length <= 32768;
+        try {
+          await companion.close(answer.id);
+        } finally {
+          if (recover) void companion.recover(answer.id, snapshot);
+        }
       })().finally(() => {
         if (call === current) call = undefined;
       });

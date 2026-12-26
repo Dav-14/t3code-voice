@@ -64,6 +64,19 @@ T3 tasks use the skills and MCP tools configured in their environment. The
 server manages archival. Ask the operator to change future exports. Previously
 archived copies are retained separately.
 
+## Companion restarts
+
+With a compatible companion, the app checks the session every five seconds
+and when WebRTC closes. After a confirmed server restart it opens a fresh
+call on the same pairing, keeps mute and the displayed transcript, and resets
+speaker output. The new session does not replay commands or inherit the
+earlier model context. Its history entry is separate. Tap End to cancel.
+
+After three failed checks the app closes the stale microphone. It tries up
+to twelve status checks during an outage and only starts recovery within
+90 seconds. If the pairing changes, access is revoked or the new call fails,
+start a call manually. Older companions have no automatic recovery.
+
 ## Voice history
 
 Tap **Conversation vocale** to read both speakers when the audio channel supplies text.
@@ -74,6 +87,13 @@ as **Vous** and replies as **Assistant**. Other entries contain replies only.
 History excludes audio recordings. **Incomplet** marks interrupted two-speaker
 calls, including recovered checkpoints. Text the engine never sent or the
 server had no time to save may be missing. The length limit is marked separately.
+When the companion enables two-speaker recovery, the iPhone offers its copy of
+each session after hangup or reconnection. Only speech text is sent to the same
+pairing. The phone skips copies over 32,768 UTF-16 units. It keeps up to two
+pending copies in memory and retries a transient failure once at the next call
+boundary. Clearing the local transcript removes pending copies. Quitting the
+app loses them. Recovery updates companion history only and never authorizes an action.
+
 The companion keeps up to 100 entries per pairing for 30 days. Delete sensitive entries
 before forgetting the companion. A new pairing cannot access the previous history.
 

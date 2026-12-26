@@ -53,10 +53,12 @@ const repositories = new DeviceRepositories({
   legacy: exportDir ? new FileTranscriptArchive(exportDir) : undefined,
 });
 
+const socketFullAccess = process.env.T3VOICE_SOCKET_FULL_ACCESS === "true";
+
 process.exitCode = await runCli(process.argv.slice(2), {
   store,
   repositories,
-  t3: new WebSocketT3Connector(process.env.T3VOICE_SOCKET_FULL_ACCESS === "true"),
+  t3: new WebSocketT3Connector(socketFullAccess),
   startServer: (options) =>
     startHttpApi({
       ...options,
@@ -94,6 +96,7 @@ process.exitCode = await runCli(process.argv.slice(2), {
         directory && project
           ? new SharedVoiceEngine({
               directory,
+              fullAccess: socketFullAccess,
               local,
               clock: systemClock,
               launch: (request, nonce) => launch(project, request, nonce),

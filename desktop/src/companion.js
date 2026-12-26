@@ -133,6 +133,26 @@ async function readJson(response) {
 
 export function createCompanion({ fetch, store, name }) {
   let storage = Promise.resolve();
+  let pending;
+
+  // Keep only the most recent failed upload, in memory, until the next call.
+  async function flushRecovery() {
+    const item = pending;
+    if (!item) return;
+    if (item.retried) pending = undefined;
+    item.retried = true;
+    try {
+      const response = await authenticated(
+        `${transcriptPath(item.id)}/sync`,
+        "POST",
+        { text: item.text },
+      );
+      if (response.status < 500 && response.status !== 429 && pending === item)
+        pending = undefined;
+    } catch {
+      // The server can be unreachable during restart. Never surface speech in errors.
+    }
+  }
 
   function updateStorage(change) {
     const operation = storage.then(change);
@@ -203,7 +223,12 @@ export function createCompanion({ fetch, store, name }) {
       await write(`${path}/${answer.sessionId}`, "DELETE").catch(() => {});
       throw new Error("Le serveur a envoyé une réponse audio invalide.");
     }
-    return { id: answer.sessionId, sdp: answer.sdp };
+    return {
+      id: answer.sessionId,
+      sdp: answer.sdp,
+      ...(path === "sessions" &&
+        answer.transcriptSync === true && { transcriptSync: true }),
+    };
   }
 
   return {
@@ -221,7 +246,14 @@ export function createCompanion({ fetch, store, name }) {
       return baseUrl;
     },
 
-    forget: () => updateStorage(() => store.forget()),
+    forget() {
+      pending = undefined;
+      return updateStorage(() => store.forget());
+    },
+    recover(id, text) {
+      pending = { id, text };
+      return flushRecovery();
+    },
     activity: () => json("activity"),
     settings: () => json("voice-settings"),
     saveSettings(settings) {
@@ -267,7 +299,10 @@ export function createCompanion({ fetch, store, name }) {
     async open(sdp, timeZone) {
       if (typeof timeZone !== "string" || timeZone.length > 128)
         throw new Error("Fuseau horaire invalide.");
-      return open("sessions", sdp, { timeZone });
+      const answer = await open("sessions", sdp, { timeZone });
+      if (answer.transcriptSync) void flushRecovery();
+      else pending = undefined;
+      return answer;
     },
 
     async openPreview(sdp, voice) {

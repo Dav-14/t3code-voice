@@ -57,6 +57,7 @@ final class FakeVoiceCall: VoiceCall {
     var offer = "v=0 offer"
     var startError: Error?
     var acceptError: Error?
+    var startsDuringAccept = false
     var speakerError: Error?
     private(set) var speakerOn = false
     private(set) var acceptedAnswer: String?
@@ -76,6 +77,7 @@ final class FakeVoiceCall: VoiceCall {
     func accept(answer: String) async throws {
         if let acceptError { throw acceptError }
         acceptedAnswer = answer
+        if startsDuringAccept { await emit(.sessionStarted) }
     }
 
     func hangUp() {

@@ -13,14 +13,15 @@ const boundaries = new Set([
   "input_audio_buffer.speech_started",
 ]);
 
-export function createTranscript() {
+export function createTranscript(onSnapshot) {
   const streams = new Map();
   const recent = new Set();
   let lastSpeaker;
   let boundary = false;
   let text = "";
+  let snapshot = "";
 
-  return (event) => {
+  const receive = (event) => {
     if (boundaries.has(event?.type)) boundary = true;
     const format = speechTypes.get(event?.type);
     if (!format) return;
@@ -40,6 +41,14 @@ export function createTranscript() {
       if (recent.size > 64) recent.delete(recent.values().next().value);
     }
     streams.set(speaker, stream);
+    // Recovery uses the server's speaker boundaries, independent of display paragraphs.
+    if (onSnapshot && snapshot !== undefined) {
+      const prefix =
+        lastSpeaker === speaker ? "" : `${snapshot ? "\n\n" : ""}${speaker} · `;
+      const next = snapshot + prefix + delta;
+      snapshot = next.length <= 32768 ? next : undefined;
+      onSnapshot(snapshot);
+    }
     if (boundary || lastSpeaker !== speaker || stream === "codex")
       text += `${text ? "\n\n" : ""}${speaker} · `;
     text = (text + delta).slice(-32_768);
@@ -47,4 +56,9 @@ export function createTranscript() {
     boundary = false;
     return text;
   };
+  receive.clearDisplay = () => {
+    text = "";
+    boundary = true;
+  };
+  return receive;
 }
