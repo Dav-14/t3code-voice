@@ -7,6 +7,7 @@ import {
   type CodexAppServerOptions,
   type CodexRpc,
   CodexRpcError,
+  CodexTimeoutError,
   startPinnedCodex,
   type WireJson,
   withTimeout,
@@ -22,7 +23,14 @@ export class CodexPlanQuota implements PlanQuota {
   async read(): Promise<PlanQuotaReading> {
     let rpc: CodexRpc | null = null;
     try {
-      rpc = await startPinnedCodex(this.options);
+      try {
+        rpc = await startPinnedCodex(this.options);
+      } catch (error) {
+        // Cold starts can stall during a rollout. The first process is already
+        // closed and no quota request or voice turn has been sent yet.
+        if (!(error instanceof CodexTimeoutError)) throw error;
+        rpc = await startPinnedCodex(this.options);
+      }
       const limits = await withTimeout(
         this.options.clock,
         ANSWER_TIMEOUT_MS,

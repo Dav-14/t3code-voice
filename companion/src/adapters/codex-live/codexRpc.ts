@@ -74,6 +74,8 @@ export async function startPinnedCodex(
   }
 }
 
+export class CodexTimeoutError extends Error {}
+
 /** Rejects with `message` when `promise` takes longer than `timeoutMs`. */
 export async function withTimeout<T>(
   clock: Clock,
@@ -83,7 +85,7 @@ export async function withTimeout<T>(
 ) {
   let cancel = () => {};
   const timeout = new Promise<never>((_resolve, reject) => {
-    cancel = clock.schedule(timeoutMs, () => reject(new Error(message)));
+    cancel = clock.schedule(timeoutMs, () => reject(new CodexTimeoutError(message)));
   });
   try {
     return await Promise.race([promise, timeout]);

@@ -20,6 +20,41 @@ function setup() {
 }
 
 describe("reading the plan's quota from Codex", () => {
+  for (const secondAnswers of [true, false]) {
+    test(`retries a stalled initialize once, second answers=${secondAnswers}`, async () => {
+      const clock = new FakeClock();
+      const attempts: FakeCodexRpc[] = [];
+      const quota = new CodexPlanQuota({
+        startAppServer: () => {
+          const rpc = new FakeCodexRpc();
+          rpc.answersInitialize = secondAnswers && attempts.length === 1;
+          attempts.push(rpc);
+          return rpc;
+        },
+        clock,
+        acceptedVersions: ["0.163.0"],
+      });
+      const reading = quota.read();
+      clock.advance(9999);
+      await settle();
+      assert.equal(attempts.length, 1);
+      clock.advance(1);
+      await settle();
+      assert.equal(attempts.length, 2);
+      assert.equal(attempts[0]?.closed, true);
+      assert.deepEqual(attempts[0]?.sent("account/rateLimits/read"), []);
+      if (secondAnswers) {
+        assert.equal((await reading).lowestRemainingPercent, 62);
+        assert.equal(attempts[1]?.sent("account/rateLimits/read").length, 1);
+      } else {
+        clock.advance(10000);
+        await assert.rejects(reading, PlanQuotaError);
+      }
+      assert.equal(attempts.length, 2);
+      assert.equal(attempts[1]?.closed, true);
+    });
+  }
+
   test("uses the lowest remaining quota across both windows", async () => {
     const { rpc, quota } = setup();
     rpc.limits = rateLimits({ fiveHourUsed: 38, weekUsed: 25 });

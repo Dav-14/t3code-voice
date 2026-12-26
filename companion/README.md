@@ -337,7 +337,9 @@ session stays on it until it ends:
 - **GPT-Live** (`gpt-live-1`), with the OpenAI key in `openai.env`, at $0.05 per minute.
 
 When a session opens, the companion reads the plan's quota (`account/rateLimits/read`, on a
-short-lived `codex app-server`, about 1 s). It uses the lowest percentage left across the
+short-lived `codex app-server`). If initialization times out after 10 seconds, Voice
+closes that process and tries once with a fresh process. This retry happens before
+the quota request and before opening a voice thread. It uses the lowest percentage left across the
 windows Codex reports. Some accounts report only a weekly window:
 
 | What the companion finds | Engine |
