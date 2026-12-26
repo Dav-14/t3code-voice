@@ -1,0 +1,7 @@
+{
+  "name": "t3-voice-codex-runtime",
+  "private": true,
+  "dependencies": {
+    "@openai/codex": "0.167.1"
+  }
+}

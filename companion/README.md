@@ -738,3 +738,23 @@ The integration tests start their own `t3 serve` with a temporary data directory
 HOME and a free port, so they never touch your T3 server. They use the T3 binary from
 `$T3_BIN`, or `~/.t3/runtime/versions/<version>/t3`, where `<version>` is `$T3_VERSION` or
 the newest pinned version. They are skipped when no binary is found. CI runs the unit tests only, since it has no T3 binary.
+
+## Server image releases
+
+Push a stable tag such as `voice-v0.1.0` on a commit already in `main`.
+The companion workflow builds a Linux amd64 image, runs its CLI without
+network access, and tests the companion on Node 22 and 24. Only a tag
+passing those checks can publish the saved image. iOS tags, prereleases,
+build metadata and leading zeroes do not produce server releases.
+
+Configure the repository variable `T3_HARBOR_REPOSITORY` with the registry
+host and path `t3-code/voice`. Set `T3_HARBOR_USERNAME` and `T3_HARBOR_TOKEN`
+as Actions secrets for a dedicated Harbor robot. Restrict tag creation to
+maintainers and make stable tags immutable in Harbor. Reusing an existing
+tag for another commit fails. The release summary records the digest.
+
+Build locally from the repository root with `docker build -t voice:local companion`.
+Run `docker run --rm --network none voice:local help` to check the CLI.
+The default command is `serve`. The image runs as UID 1000 and contains
+the compiled server, pinned Codex CLI, and CA bundle. Supply configuration
+and pairing state at runtime. The shared socket provider stays in T3 Code.

@@ -132,3 +132,5 @@ and [discussions](https://github.com/thomaseude/t3code-voice/discussions).
 Translations of the app and assistant are welcome.
 
 [MIT](LICENSE) · Unofficial community project, independent of T3 Tools, Inc. and the T3 Code team.
+
+The [server release workflow](companion/README.md#server-image-releases) publishes stable `voice-vX.Y.Z` images independently of the client builds.
