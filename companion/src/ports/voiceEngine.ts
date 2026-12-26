@@ -10,6 +10,10 @@ export interface VoiceTool {
 }
 
 export interface VoiceSessionRequest {
+  /** Server-assigned identity, never a client-supplied T3 or Codex thread. */
+  continuity?: { deviceId: string; sessionId: string; recoverFrom?: string };
+  /** Filtered history for a verified restart only, never a new command. */
+  previousSpeech?: string;
   /** Voice preview. Refuse tools and suppress automatic answers. */
   preview?: boolean;
   /** Approved server-side archive route for this call. */
@@ -43,6 +47,8 @@ export type VoiceEvent =
   | { type: "closed"; reason: "closed" | "failed" };
 
 export interface VoiceSession {
+  /** Elapsed time until the shared provider is ready, then until the SDP answer. */
+  readonly startup?: { providerMs: number; negotiationMs: number };
   /** The dedicated Codex thread owns export of both speakers. */
   readonly archivesConversation?: boolean;
   /** The SDP answer the iPhone applies to its peer connection. */

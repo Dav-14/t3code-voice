@@ -11,10 +11,13 @@ import {
   type VoiceSessionRequest,
 } from "../../ports/voiceEngine.ts";
 
+import { type Binding, validCodexId, voiceLease } from "./voiceContinuity.ts";
+
 interface Options {
+  continuityDirectory?: string;
   fullAccess: boolean;
   directory: string;
-  launch: (request: VoiceSessionRequest, nonce: string) => Promise<void>;
+  launch: (request: VoiceSessionRequest, nonce: string, resume?: Binding) => Promise<string>;
   local: VoiceEngine & {
     listVoices(): Promise<string[]>;
     listModels(): Promise<{ model: string; efforts: string[] }[]>;
@@ -64,6 +67,18 @@ export class SharedVoiceEngine implements VoiceEngine {
   ): Promise<VoiceSession> {
     if (request.preview) return this.options.local.openSession(request, onEvent);
     const { clock, directory, launch, fullAccess } = this.options;
+    const startedAt = clock.now();
+    let negotiatingAt = startedAt;
+    const lease =
+      this.options.continuityDirectory && request.continuity
+        ? voiceLease(this.options.continuityDirectory, clock, fullAccess, request.continuity)
+        : undefined;
+    let resume: Binding | undefined;
+    try {
+      resume = lease?.claim();
+    } catch {
+      throw new VoiceEngineError("Voice recovery unavailable.");
+    }
     const nonce = randomBytes(16).toString("hex");
     const path = join(directory, `${nonce}.sock`);
     // Node can silently truncate long Unix socket addresses.
@@ -74,6 +89,9 @@ export class SharedVoiceEngine implements VoiceEngine {
       let socket: Socket | undefined;
       let state: "connecting" | "ready" | "starting" | "live" | "stopping" | "ended" = "connecting";
       let launched = false;
+      let thread: string | undefined;
+      let codex: string | undefined;
+      let interrupted = false;
       let done!: () => void;
       const completion = new Promise<void>((ok) => {
         done = ok;
@@ -84,6 +102,7 @@ export class SharedVoiceEngine implements VoiceEngine {
         if (state === "ended") return;
         const active = state === "live" || state === "stopping";
         state = "ended";
+        lease?.end(interrupted || (active && reason === "failed"));
         cancel();
         if (listener.listening) listener.close();
         socket?.destroy();
@@ -102,17 +121,23 @@ export class SharedVoiceEngine implements VoiceEngine {
       }
       function start() {
         if (state !== "ready" || !launched) return;
+        if (resume && (thread !== resume.thread || codex !== resume.codex)) return fail();
         state = "starting";
+        negotiatingAt = clock.now();
         send({
           type: "start",
           sdp: request.sdpOffer,
           voice: request.codexVoice,
           prompt: prompt(request.instructions, fullAccess),
           archive: request.archiveVoice === true,
+          ...(resume &&
+            request.archiveVoice &&
+            request.previousSpeech && { history: request.previousSpeech }),
         });
       }
       function close(incomplete = false) {
         if (state === "live") {
+          interrupted = incomplete;
           state = "stopping";
           cancel = clock.schedule(STOP_MS, fail);
           send({ type: "stop", ...(incomplete && { incomplete: true }) });
@@ -132,6 +157,7 @@ export class SharedVoiceEngine implements VoiceEngine {
             const msg = JSON.parse(pending.slice(0, end));
             pending = pending.slice(end + 1);
             if (state === "connecting" && msg.type === "ready") {
+              if (validCodexId(msg.codex)) codex = msg.codex;
               state = "ready";
               start();
             } else if (
@@ -140,9 +166,14 @@ export class SharedVoiceEngine implements VoiceEngine {
               typeof msg.sdp === "string" &&
               msg.sdp.startsWith("v=0")
             ) {
+              if (lease && thread && codex) lease.save({ thread, codex });
               state = "live";
               cancel();
               resolve({
+                startup: {
+                  providerMs: negotiatingAt - startedAt,
+                  negotiationMs: clock.now() - negotiatingAt,
+                },
                 sdpAnswer: msg.sdp,
                 archivesConversation: request.archiveVoice === true,
                 speak(text) {
@@ -193,7 +224,7 @@ export class SharedVoiceEngine implements VoiceEngine {
             // The socket lives on an emptyDir private to the two containers.
             // Their UIDs differ. The listener disappears on the first connection.
             chmodSync(path, 0o666);
-            await launch(request, nonce);
+            thread = await launch(request, nonce, resume);
             launched = true;
             start();
           } catch {

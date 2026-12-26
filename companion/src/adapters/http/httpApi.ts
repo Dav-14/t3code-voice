@@ -331,7 +331,7 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
     )
       return sendJson(response, 400, { error: "invalid_recovery" });
     const result = await options.voiceSessions.open(deviceId, {
-      ...(recovery && { recovery: true }),
+      ...(recovery && { recoverFrom: body?.recoverFrom as string }),
       sdpOffer,
       timeZone,
       settings,

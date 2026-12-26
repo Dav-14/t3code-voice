@@ -65,7 +65,8 @@ export type VoiceLauncher = (
   root: string,
   request: VoiceSessionRequest,
   nonce: string,
-) => Promise<void>;
+  resume?: { thread: string; codex: string },
+) => Promise<string>;
 
 export function voiceLauncher(
   backend: T3Backend,
@@ -73,13 +74,33 @@ export function voiceLauncher(
   model: string,
   effort: string,
 ): VoiceLauncher {
-  return async (root, request, nonce) => {
+  return async (root, request, nonce, resume) => {
     const state = shell();
     if (!state || !backend.launchVoiceThread) throw new Error("T3 Voice is unavailable.");
     const matching = [...state.projects.values()].filter((p) => p.workspaceRoot === root);
     if (matching.length !== 1 || !matching[0])
       throw new Error("The T3 Voice project is unavailable.");
-    await backend.launchVoiceThread({
+    if (resume) {
+      const thread = state.threads.get(resume.thread);
+      if (
+        !thread ||
+        thread.projectId !== matching[0].id ||
+        thread.archived ||
+        thread.providerInstanceId !== "codex_voice" ||
+        thread.pendingRequest ||
+        thread.activeRunStatus
+      )
+        throw new Error("Cannot safely resume this Voice thread.");
+      await backend.sendMessage({
+        threadId: thread.id,
+        commandId: `voice-${nonce}`,
+        messageId: `voice-${nonce}`,
+        mode: "queue",
+        text: `T3VOICE-RESUME:${nonce}:${resume.codex}\nRespond only with OK. Do not use any tools.`,
+      });
+      return thread.id;
+    }
+    return backend.launchVoiceThread({
       projectId: matching[0].id,
       nonce,
       model: request.codexModel ?? model,

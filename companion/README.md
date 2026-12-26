@@ -148,7 +148,11 @@ Routes:
   mean the user ended it. Run a single companion replica per pairing.
   Automatic reconnects include the previous session ID in `recoverFrom` on
   `POST /sessions`. They receive `409` if a call or preview is already open.
-  This starts a new conversation and does not restore prior permissions.
+  In shared mode, Voice consumes the previous pairing's short-lived recovery
+  record from its private config directory. It checks the device, session,
+  access mode, project, provider and Codex identity. A mismatch, active run,
+  pending approval or missing record prevents recovery. Start manually then.
+  Standalone calls use a new conversation. No approvals are restored.
 - `POST /sessions/:id/events` tells the companion about the app's microphone. Body
   `{"type": "mute"}` or `{"type": "unmute"}`. It answers `204`, `400` `invalid_event`, or
   `404` when the device has no session with this id.
@@ -543,13 +547,29 @@ still ask before changes, sends and task launches. Prompts cannot enforce
 authorization. Voice never asks for passwords. It can only report a T3 Approvals request when the service confirms submission. An unavailable integration leaves the action blocked.
 MCP services still require their own authentication and may request input.
 
-Each call creates a persistent T3 thread in that project, including calls
+Each new call creates a persistent T3 thread in that project, including calls
 without a Brain route. T3 starts a short initialization turn before WebRTC.
 The socket carries call control, speech text and WebRTC negotiation. Tool
 execution and approvals stay in T3. This mode does not register the standalone
 voice tool catalogue or its spoken confirmation handler. Check the T3 thread
 for pending approvals. Local voice previews and quota checks still need the
 sidecar login.
+
+A restart reuses the T3 thread through a control message and verifies the
+Codex thread ID returned on the private socket before sending the new offer.
+A fresh WebRTC connection is still required. The per-device record contains
+identifiers, access mode and time only. It renews every 30 seconds, expires
+after 150 seconds and is cleared on normal close. Deploy the matching provider
+wrapper before enabling recovery. For opted-in conversations, Voice can supply
+up to 4096 characters from the incomplete checkpoint as historical context.
+Later phone repairs update Voice history only. History and archive records
+remain separate per media connection.
+
+On successful shared calls, the server logs three durations in milliseconds.
+`quotaMs` measures the plan check, `providerMs` covers T3 launch or resume
+through the initial turn and socket handshake, and `negotiationMs` measures
+the wait for the voice SDP answer. These exclude phone authentication,
+network transit to Voice, local playback and pod startup.
 
 The provider exports only routed, closed calls to its private worker. T3
 retention is independent of phone history and Brain publication. If launch

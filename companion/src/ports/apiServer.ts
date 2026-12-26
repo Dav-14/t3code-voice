@@ -92,7 +92,7 @@ export interface VoiceSessions {
 export type SessionEvent = "mute" | "unmute";
 
 export interface OpenSessionRequest {
-  recovery?: boolean;
+  recoverFrom?: string;
   archiveVoice?: boolean;
   exportTarget?: ExportTarget;
   skillsDirectory?: string;

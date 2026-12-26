@@ -99,7 +99,8 @@ process.exitCode = await runCli(process.argv.slice(2), {
               fullAccess: socketFullAccess,
               local,
               clock: systemClock,
-              launch: (request, nonce) => launch(project, request, nonce),
+              continuityDirectory: configDir,
+              launch: (request, nonce, resume) => launch(project, request, nonce, resume),
             })
           : local,
       quota: new CodexPlanQuota(appServer),
