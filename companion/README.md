@@ -757,6 +757,11 @@ network access, and tests the companion on Node 22 and 24. Only a tag
 passing those checks can publish the saved image. iOS tags, prereleases,
 build metadata and leading zeroes do not produce server releases.
 
+If publication fails after a workflow fix, run the companion workflow manually
+from `main` with the original stable tag. It resolves that tag to a commit on
+main, tests and builds that revision again, and publishes the tested image.
+Keep the original tag in place.
+
 Configure the repository variable `T3_HARBOR_REPOSITORY` with the registry
 host and path `t3-code/voice`. Set `T3_HARBOR_USERNAME` and `T3_HARBOR_TOKEN`
 as Actions secrets for a dedicated Harbor robot. Restrict tag creation to
