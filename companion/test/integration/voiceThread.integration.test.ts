@@ -25,11 +25,12 @@ test("only provider setup needs providers:manage, subsequent calls use the ordin
       '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "codex-cli 0.1.0"; else exit 1; fi\n',
       { mode: 0o700 },
     );
-    const connect = async (token: string) => {
+    const connect = async (token: string, voiceFullAccess = false) => {
       const backend = await WebSocketT3Backend.connect({
         transport: makeHttpTransport(server.baseUrl, token),
         pin: DEFAULT_T3_PIN,
         voiceProviderBinary,
+        voiceFullAccess,
       });
       connections.push(backend);
       return backend;
@@ -54,6 +55,13 @@ test("only provider setup needs providers:manage, subsequent calls use the ordin
     await ordinary.launchVoiceThread({
       projectId,
       nonce: "b2".repeat(16),
+      model: "gpt-6.1-terra",
+      effort: "low",
+    });
+    const full = await connect(pairing.token, true);
+    await full.launchVoiceThread({
+      projectId,
+      nonce: "b3".repeat(16),
       model: "gpt-6.1-terra",
       effort: "low",
     });

@@ -56,7 +56,7 @@ const repositories = new DeviceRepositories({
 process.exitCode = await runCli(process.argv.slice(2), {
   store,
   repositories,
-  t3: new WebSocketT3Connector(),
+  t3: new WebSocketT3Connector(process.env.T3VOICE_SOCKET_FULL_ACCESS === "true"),
   startServer: (options) =>
     startHttpApi({
       ...options,

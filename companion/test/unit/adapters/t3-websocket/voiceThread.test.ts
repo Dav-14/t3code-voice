@@ -25,10 +25,14 @@ const launched = {
   },
 };
 
-async function fixture(version = "0.1.17") {
+async function fixture(version = "0.1.17", voiceFullAccess = false) {
   const transport = new FakeTransport();
   transport.descriptor = { ...transport.descriptor, serverVersion: version };
-  const backend = await WebSocketT3Backend.connect({ transport, pin: DEFAULT_T3_PIN });
+  const backend = await WebSocketT3Backend.connect({
+    transport,
+    voiceFullAccess,
+    pin: DEFAULT_T3_PIN,
+  });
   const connection = transport.lastConnection();
   connection.responses.set("server.getSettings", settings);
   connection.responses.set("orchestration.launchThread", launched);
@@ -82,6 +86,24 @@ test("launches a private approval-required thread with a stable command and the 
       },
     },
   ]);
+});
+
+test("full access is server-selected and T3 must confirm the same mode", async () => {
+  const full = structuredClone(launched);
+  full.projection.thread.runtimeMode = "full-access";
+  for (const enabled of [true, false]) {
+    const { connection, backend } = await fixture("0.1.17", enabled);
+    connection.responses.set("orchestration.launchThread", enabled ? launched : full);
+    await assert.rejects(backend.launchVoiceThread(input), /requested permissions/);
+    if (enabled) {
+      connection.responses.set("orchestration.launchThread", full);
+      await backend.launchVoiceThread({ ...input, nonce: "bc".repeat(16) });
+      assert.equal(
+        (connection.requests.at(-1)?.payload as { runtimeMode: string } | undefined)?.runtimeMode,
+        "full-access",
+      );
+    }
+  }
 });
 
 test("a conflicting or disabled provider is never replaced, and no thread is launched", async () => {

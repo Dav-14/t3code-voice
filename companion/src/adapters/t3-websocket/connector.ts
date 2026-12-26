@@ -6,6 +6,12 @@ import { exchangePairingCredential, fetchDescriptor, parsePairingCredential } fr
 import { makeHttpTransport, WebSocketT3Backend } from "./webSocketBackend.ts";
 
 export class WebSocketT3Connector implements T3Connector {
+  private readonly voiceFullAccess: boolean;
+
+  constructor(voiceFullAccess = false) {
+    this.voiceFullAccess = voiceFullAccess;
+  }
+
   async checkServer(baseUrl: string, acceptedVersions?: string[]): Promise<ServerInfo> {
     const descriptor = await fetchDescriptor(baseUrl);
     assertCompatible(descriptor, pinFor(acceptedVersions));
@@ -19,6 +25,7 @@ export class WebSocketT3Connector implements T3Connector {
   connect(pairing: T3Pairing, acceptedVersions?: string[]): Promise<T3Backend> {
     return WebSocketT3Backend.connect({
       transport: makeHttpTransport(pairing.baseUrl, pairing.token),
+      voiceFullAccess: this.voiceFullAccess,
       pin: pinFor(acceptedVersions),
     });
   }
