@@ -132,6 +132,13 @@ export type LaunchWorkspace =
   /** A new worktree, started from `baseBranch` as fetched from origin when there is one. */
   | { type: "new_worktree"; baseBranch: string };
 
+export interface VoiceThreadRequest {
+  projectId: string;
+  nonce: string;
+  model: string;
+  effort: string;
+}
+
 export interface LaunchThreadRequest {
   /** Sending the same id again returns the same thread instead of starting another one. */
   commandId: string;
@@ -218,6 +225,8 @@ export interface T3Backend {
    * cursor reads nothing. Only `orchestration:read` is needed.
    */
   readThread(threadId: string, options?: ReadThreadOptions): Promise<ThreadPage>;
+  /** A fresh T3-managed thread dedicated to one voice call. */
+  launchVoiceThread?(input: VoiceThreadRequest): Promise<void>;
   launchThread(request: LaunchThreadRequest): Promise<{ threadId: string }>;
   sendMessage(request: SendMessageRequest): Promise<void>;
   /**

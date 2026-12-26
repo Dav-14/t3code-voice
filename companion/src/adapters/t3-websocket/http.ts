@@ -53,13 +53,33 @@ export async function exchangePairingCredential(
   credential: string,
   now: Date = new Date(),
 ): Promise<T3Pairing> {
+  return exchangeScopedCredential(baseUrl, credential, now, REQUIRED_T3_SCOPES);
+}
+
+/** One-off operator setup only. Do not persist this grant in the companion pairing store. */
+export function exchangeVoiceProviderCredential(
+  baseUrl: string,
+  pairingLink: string,
+): Promise<T3Pairing> {
+  return exchangeScopedCredential(baseUrl, parsePairingCredential(pairingLink), new Date(), [
+    "orchestration:read",
+    "providers:manage",
+  ]);
+}
+
+async function exchangeScopedCredential(
+  baseUrl: string,
+  credential: string,
+  now: Date,
+  scopes: string[],
+): Promise<T3Pairing> {
   const form = new URLSearchParams({
     grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
     subject_token: credential,
     subject_token_type: "urn:t3:params:oauth:token-type:environment-bootstrap",
     requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
     // T3 grants at most what the pairing link allows.
-    scope: REQUIRED_T3_SCOPES.join(" "),
+    scope: scopes.join(" "),
     client_label: "t3-voice companion",
   });
   const body = await request(baseUrl, "/oauth/token", { method: "POST", body: form });
@@ -70,10 +90,7 @@ export async function exchangePairingCredential(
     baseUrl,
     token: body.access_token,
     // OAuth may leave `scope` out when it grants exactly what was requested.
-    scopes:
-      typeof body.scope === "string"
-        ? body.scope.split(" ").filter(Boolean)
-        : [...REQUIRED_T3_SCOPES],
+    scopes: typeof body.scope === "string" ? body.scope.split(" ").filter(Boolean) : [...scopes],
     expiresAt:
       typeof body.expires_in === "number"
         ? new Date(now.getTime() + body.expires_in * 1000).toISOString()

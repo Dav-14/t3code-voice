@@ -1,0 +1,156 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { DEFAULT_T3_PIN } from "../../../../src/adapters/t3-websocket/compatibility.ts";
+import { WebSocketT3Backend } from "../../../../src/adapters/t3-websocket/webSocketBackend.ts";
+import { FakeTransport } from "./fakes.ts";
+
+const input = {
+  projectId: "project-1",
+  nonce: "0a".repeat(16),
+  model: "gpt-6.1-terra",
+  effort: "low",
+};
+const instance = {
+  driver: "codex",
+  enabled: true,
+  displayName: "T3 Voice",
+  config: { binaryPath: "/opt/t3-voice/codex", setupMode: "existing" },
+};
+const settings = { providerInstances: { codex_voice: instance } };
+const launched = {
+  threadId: "new",
+  resumed: false,
+  projection: {
+    thread: { runtimeMode: "approval-required", modelSelection: { instanceId: "codex_voice" } },
+  },
+};
+
+async function fixture(version = "0.1.17") {
+  const transport = new FakeTransport();
+  transport.descriptor = { ...transport.descriptor, serverVersion: version };
+  const backend = await WebSocketT3Backend.connect({ transport, pin: DEFAULT_T3_PIN });
+  const connection = transport.lastConnection();
+  connection.responses.set("server.getSettings", settings);
+  connection.responses.set("orchestration.launchThread", launched);
+  return { connection, backend };
+}
+
+test("creates the voice provider once without updating other T3 settings", async () => {
+  const { connection, backend } = await fixture();
+  connection.responses.set("server.getSettings", {
+    providerInstances: { codex: { driver: "codex" } },
+  });
+  connection.responses.set("server.updateSettings", settings);
+  await backend.ensureVoiceProvider();
+  assert.deepEqual(connection.requests, [
+    { tag: "server.getSettings", payload: {} },
+    {
+      tag: "server.updateSettings",
+      payload: {
+        patch: {},
+        providerInstanceMutation: { operation: "create", instanceId: "codex_voice", instance },
+      },
+    },
+  ]);
+});
+
+test("launches a private approval-required thread with a stable command and the selected effort", async () => {
+  const { connection, backend } = await fixture();
+  await backend.launchVoiceThread(input);
+  assert.deepEqual(connection.requests, [
+    { tag: "server.getSettings", payload: {} },
+    {
+      tag: "orchestration.launchThread",
+      payload: {
+        commandId: `voice-${input.nonce}`,
+        projectId: input.projectId,
+        title: "T3 Voice",
+        generateTitle: false,
+        creationSource: "mobile",
+        modelSelection: {
+          instanceId: "codex_voice",
+          model: input.model,
+          options: { reasoningEffort: input.effort },
+        },
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        workspaceStrategy: { type: "root" },
+        initialMessage: {
+          text: `T3VOICE:${input.nonce}\nRespond only with OK. Do not use any tools.`,
+          attachments: [],
+        },
+      },
+    },
+  ]);
+});
+
+test("a conflicting or disabled provider is never replaced, and no thread is launched", async () => {
+  for (const bad of [
+    { ...instance, enabled: false },
+    { ...instance, driver: "other" },
+    { ...instance, environment: [{ name: "TEST" }] },
+    { ...instance, config: { binaryPath: "codex" } },
+    { ...instance, config: { ...instance.config, homePath: "/other" } },
+    { ...instance, config: { ...instance.config, launchArgs: "--other" } },
+  ]) {
+    const { connection, backend } = await fixture();
+    connection.responses.set("server.getSettings", { providerInstances: { codex_voice: bad } });
+    await assert.rejects(backend.launchVoiceThread(input), /conflict/);
+    assert.equal(connection.requests.length, 1);
+  }
+});
+
+test("fails closed on malformed settings, unsupported T3 versions or invalid socket names", async () => {
+  const { connection, backend } = await fixture();
+  for (const nonce of ["", `../${input.nonce}`, input.nonce.toUpperCase(), `${input.nonce}\n`]) {
+    await assert.rejects(backend.launchVoiceThread({ ...input, nonce }));
+  }
+  assert.equal(connection.requests.length, 0);
+  connection.responses.set("server.getSettings", {});
+  await assert.rejects(backend.launchVoiceThread(input));
+  assert.equal(connection.requests.length, 1);
+  const older = await fixture("0.1.9");
+  await assert.rejects(older.backend.launchVoiceThread(input));
+  assert.equal(older.connection.requests.length, 0);
+});
+
+test("rejects a resumed or unexpectedly privileged launch", async () => {
+  for (const result of [
+    { ...launched, resumed: true },
+    { threadId: "other", projection: { thread: { runtimeMode: "full-access" } } },
+    null,
+  ]) {
+    const { connection, backend } = await fixture();
+    connection.responses.set("orchestration.launchThread", result);
+    await assert.rejects(backend.launchVoiceThread(input));
+  }
+});
+
+test("a concurrent create can succeed only when the stored provider matches", async () => {
+  const { connection, backend } = await fixture();
+  let created = false;
+  connection.answer = (tag) => {
+    if (tag === "server.updateSettings") {
+      created = true;
+      throw new Error("Already exists");
+    }
+    return created ? settings : { providerInstances: {} };
+  };
+  await backend.ensureVoiceProvider();
+  assert.deepEqual(
+    connection.requests.map((r) => r.tag),
+    ["server.getSettings", "server.updateSettings", "server.getSettings"],
+  );
+});
+
+test("test binaries cannot be selected for remote T3 servers", async () => {
+  const transport = Object.assign(new FakeTransport(), { baseUrl: "https://example.test" });
+  transport.descriptor = { ...transport.descriptor, serverVersion: "0.1.17" };
+  const backend = await WebSocketT3Backend.connect({
+    transport,
+    pin: DEFAULT_T3_PIN,
+    voiceProviderBinary: "/tmp/fake",
+  });
+  await assert.rejects(backend.ensureVoiceProvider(), /loopback/);
+  assert.equal(transport.lastConnection().requests.length, 0);
+});
