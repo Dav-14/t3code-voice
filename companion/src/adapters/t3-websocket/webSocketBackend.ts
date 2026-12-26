@@ -4,6 +4,7 @@
 import {
   type AgentSkill,
   type LaunchThreadRequest,
+  type McpScope,
   type Project,
   type ReadThreadOptions,
   type RepositoryInfo,
@@ -42,6 +43,7 @@ import {
   toAgentSkills,
   toConfig,
   toLaunchThreadInput,
+  toMcpServers,
   toMessageDispatch,
   toRepositoryInfo,
   toShellEvent,
@@ -51,7 +53,7 @@ import {
 
 const METHODS = {
   getConfig: "server.getConfig",
-  listSkills: "tools.list",
+  listTools: "tools.list",
   subscribeShell: "orchestration.subscribeShell",
   listRefs: "vcs.listRefs",
   launchThread: "orchestration.launchThread",
@@ -131,10 +133,14 @@ export class WebSocketT3Backend implements T3Backend {
     return toConfig(await withTimeout(answer, "its configuration"));
   }
 
+  async listMcpServers(scope: McpScope) {
+    return toMcpServers(await this.call(METHODS.listTools, scope ?? {}, "the MCP server list"));
+  }
+
   async listSkills(scope: { projectId: string } | { threadId: string }): Promise<AgentSkill[]> {
     const target =
       "threadId" in scope ? { threadId: scope.threadId } : { projectId: scope.projectId };
-    return toAgentSkills(await this.call(METHODS.listSkills, target, "the skill catalogue"));
+    return toAgentSkills(await this.call(METHODS.listTools, target, "the skill catalogue"));
   }
 
   async listProjects(): Promise<Project[]> {

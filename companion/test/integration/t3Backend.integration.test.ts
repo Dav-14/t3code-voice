@@ -379,6 +379,8 @@ describe("T3Backend WebSocket adapter against a real T3", {
       await server.addProject("catalogue");
       const project = (await backend.listProjects()).find((p) => p.title === "catalogue");
       assert.ok(project);
+      assert.deepEqual(await backend.listMcpServers(null), []);
+      assert.deepEqual(await backend.listMcpServers({ projectId: project.id }), []);
       const skills = await backend.listSkills({ projectId: project.id });
       const skill = skills.find((entry) => entry.name === "briefing");
       assert.equal(skill?.description, "Summarize today.");

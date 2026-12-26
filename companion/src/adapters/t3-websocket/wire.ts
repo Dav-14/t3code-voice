@@ -8,6 +8,7 @@ import { scrubSecrets } from "../../core/secrets.ts";
 import type {
   AgentSkill,
   LaunchThreadRequest,
+  McpServerInfo,
   ModelSelection,
   Project,
   RepositoryInfo,
@@ -101,6 +102,22 @@ function skillDescription(value: unknown): string {
     .join(" ")
     .slice(0, 240)
     .replace(/[\uD800-\uDBFF]$/, "");
+}
+
+// Only expose T3 server identifiers and effective flags. Transport summaries can contain private paths.
+export function toMcpServers(wire: WireJson): McpServerInfo[] {
+  if (!Array.isArray(wire?.mcpServers)) throw new Error("Missing MCP server list.");
+  return wire.mcpServers.map((server: WireJson) => {
+    if (
+      typeof server?.name !== "string" ||
+      !/^[a-z][a-z0-9_-]{0,47}$/.test(server.name) ||
+      CREDENTIAL.test(server.name) ||
+      typeof server.enabled !== "boolean"
+    ) {
+      throw new Error("Invalid MCP server list.");
+    }
+    return { name: server.name, enabled: server.enabled };
+  });
 }
 
 export function toAgentSkills(wire: WireJson): AgentSkill[] {

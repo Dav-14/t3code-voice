@@ -1607,3 +1607,47 @@ describe("start_task in a folder another agent works in: only after a clear « o
     assert.equal(backend.commands.length, 1);
   });
 });
+
+describe("MCP server discovery", () => {
+  test("reads global, project and followed-thread settings without a task launch", async () => {
+    const { backend, registry, call } = await setup({ threads: [thread("t1")] });
+    registry.follow(followedTask("t1", { spokenName: "tests Reviews" }));
+    backend.mcpServers = [
+      { name: "notes", enabled: false },
+      { name: "calendar", enabled: true },
+    ];
+    assert.deepEqual(await call("list_mcp_servers", {}), {
+      scope: "environment",
+      servers: backend.mcpServers,
+    });
+    assert.deepEqual(await call("list_mcp_servers", { project: "joombo" }), {
+      scope: "project",
+      servers: backend.mcpServers,
+    });
+    backend.mcpServers = [];
+    assert.deepEqual(await call("list_mcp_servers", { task: "tests Reviews" }), {
+      scope: "task",
+      servers: [],
+    });
+    assert.deepEqual(backend.mcpRequests, [null, { projectId: "p1" }, { threadId: "t1" }]);
+    assert.deepEqual(backend.commands, []);
+  });
+
+  test("never widens an invalid scope or mistakes an unavailable catalogue for an empty one", async () => {
+    const { backend, call, disconnectT3 } = await setup();
+    for (const args of [
+      { project: "joombo", task: "x" },
+      { folder: "x" },
+      { task: "" },
+      { projectId: "p1" },
+    ]) {
+      assert.deepEqual(await call("list_mcp_servers", args), { error: "invalid_arguments" });
+    }
+    assert.deepEqual(backend.mcpRequests, []);
+    backend.mcpServers = new Error("sensitive detail");
+    assert.deepEqual(await call("list_mcp_servers", {}), { error: "mcp_catalog_unavailable" });
+    disconnectT3();
+    assert.deepEqual(await call("list_mcp_servers", {}), { error: "t3_unavailable" });
+    assert.deepEqual(backend.mcpRequests, [null]);
+  });
+});

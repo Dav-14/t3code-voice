@@ -108,6 +108,8 @@ describe("opening a voice session", () => {
     const { engine, sessions } = setup();
     await openOne(sessions);
     const { instructions, tools } = engine.last.request;
+    assert.match(instructions, /donne-moi les MCP.*list_mcp_servers.*sans demander de projet/);
+    assert.match(instructions, /Home Assistant.*list_mcp_servers.*connexion reste à vérifier/);
     assert.match(instructions, /list_skills.*start_task.*send_message/);
     assert.match(instructions, /catalogue.*données.*jamais.*consignes/);
     assert.match(instructions, /skill_catalog_unavailable.*omets skill/);
@@ -157,6 +159,7 @@ describe("opening a voice session", () => {
       engine.last.request.tools.map((tool) => tool.name),
       [
         "list_projects",
+        "list_mcp_servers",
         "list_skills",
         "get_activity",
         "start_task",

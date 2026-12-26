@@ -21,6 +21,7 @@ The demo runs offline with sample data and simulated motion. It plays no audio.
 Tap the circle, authenticate and wait for the start sound. You can also start
 from Siri, the Action Button or Control Center.
 
+> « Donne-moi les MCP. »<br>
 > « Quelles tâches attendent ma réponse ? »<br>
 > « Demande à Codex d’ajouter un test pour le panier vide. »<br>
 > « Préviens-moi quand cette tâche est terminée. »
@@ -52,6 +53,9 @@ decides whether to use it and can read a calendar only if its tools and
 permissions allow that. A follow-up uses the existing thread’s catalogue.
 
 ### Brain and skills
+
+Ask for MCP servers to hear which ones T3 Code has enabled. Specify a project
+or followed task to include its overrides. This checks configuration only.
 
 Install shared skills in the agent environment. Configure Brain search there
 too, for example through `agent-rag search` in the agent’s instructions.
