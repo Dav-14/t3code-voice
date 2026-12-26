@@ -48,6 +48,8 @@ export interface CodexVoiceSettings {
 
 /** The Codex voice engine and the quota of the plan it draws from. */
 export interface CodexVoice {
+  /** Shared full-access calls must stay on the selected Codex provider. */
+  requireCodex?: boolean;
   engine: VoiceEngine & {
     listModels(): Promise<{ model: string; efforts: string[] }[]>;
     listVoices(): Promise<string[]>;
@@ -66,13 +68,17 @@ export type VoiceLauncher = (
   request: VoiceSessionRequest,
   nonce: string,
   resume?: { thread: string; codex: string },
-) => Promise<string>;
+) => Promise<{
+  thread: string;
+  requestTurn(codex: string, requestId: string, signal: AbortSignal): Promise<void>;
+}>;
 
 export function voiceLauncher(
   backend: T3Backend,
   shell: () => ShellState | null,
   model: string,
   effort: string,
+  clock: Clock = systemClock,
 ): VoiceLauncher {
   return async (root, request, nonce, resume) => {
     const state = shell();
@@ -80,6 +86,49 @@ export function voiceLauncher(
     const matching = [...state.projects.values()].filter((p) => p.workspaceRoot === root);
     if (matching.length !== 1 || !matching[0])
       throw new Error("The T3 Voice project is unavailable.");
+    const projectId = matching[0].id;
+    const bind = (thread: string) => ({
+      thread,
+      async requestTurn(codex: string, requestId: string, signal: AbortSignal) {
+        // The socket can finish a result notification before T3 publishes
+        // its idle snapshot. Only wait on the same run, never retry a send.
+        const finishing = shell()?.threads.get(thread);
+        if (finishing?.activeRunStatus === "running" && finishing.latestRunId) {
+          for (let attempt = 0; attempt < 20; attempt++) {
+            signal.throwIfAborted();
+            await new Promise<void>((resolve) => clock.schedule(50, resolve));
+            const latest = shell()?.threads.get(thread);
+            if (latest?.latestRunId !== finishing.latestRunId || latest.pendingRequest)
+              throw new Error("The voice thread changed while waiting for T3.");
+            if (latest.activeRunStatus !== "running") break;
+          }
+        }
+        signal.throwIfAborted();
+        const current = shell();
+        const owner = current?.threads.get(thread);
+        if (
+          !backend.requestVoiceTurn ||
+          current?.projects.get(projectId)?.workspaceRoot !== root ||
+          !owner ||
+          owner.projectId !== projectId ||
+          owner.archived ||
+          owner.isSubagent ||
+          owner.providerInstanceId !== "codex_voice" ||
+          owner.pendingRequest ||
+          owner.activeRunStatus ||
+          (resume && resume.codex !== codex)
+        )
+          throw new Error("Cannot safely start a voice turn.");
+        await backend.requestVoiceTurn({
+          threadId: thread,
+          projectId,
+          codex,
+          nonce,
+          requestId,
+          signal,
+        });
+      },
+    });
     if (resume) {
       const thread = state.threads.get(resume.thread);
       if (
@@ -98,14 +147,16 @@ export function voiceLauncher(
         mode: "queue",
         text: `T3VOICE-RESUME:${nonce}:${resume.codex}\nRespond only with OK. Do not use any tools.`,
       });
-      return thread.id;
+      return bind(thread.id);
     }
-    return backend.launchVoiceThread({
-      projectId: matching[0].id,
-      nonce,
-      model: request.codexModel ?? model,
-      effort: request.codexReasoningEffort ?? effort,
-    });
+    return bind(
+      await backend.launchVoiceThread({
+        projectId,
+        nonce,
+        model: request.codexModel ?? model,
+        effort: request.codexReasoningEffort ?? effort,
+      }),
+    );
   };
 }
 
@@ -214,18 +265,20 @@ export async function runServe({
       `No OpenAI key in ${store.location}/openai.env: voice sessions open on Codex only, while ${minPlanQuotaPercent} % of the plan's quota is left.`,
     );
   }
-  const engine = apiKey === null ? null : voiceEngine({ apiKey, model, voice, delegationModel });
   const codex = codexVoice(
     {
       model: codexModel,
       reasoningEffort: codexReasoningEffort,
       ...(acceptedCodexVersions === undefined ? {} : { acceptedVersions: acceptedCodexVersions }),
     },
-    voiceLauncher(backend, shell, codexModel, codexReasoningEffort),
+    voiceLauncher(backend, shell, codexModel, codexReasoningEffort, clock),
   );
   const voiceSessions = new VoiceSessionManager({
     repositories,
-    engine,
+    engine:
+      apiKey === null || codex.requireCodex
+        ? null
+        : voiceEngine({ apiKey, model, voice, delegationModel }),
     plan: {
       listVoices: () => codex.engine.listVoices(),
       engine: codex.engine,

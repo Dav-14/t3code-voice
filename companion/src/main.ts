@@ -93,6 +93,7 @@ process.exitCode = await runCli(process.argv.slice(2), {
     }
     const quota = new CodexPlanQuota(appServer);
     return {
+      requireCodex: Boolean(directory && project && socketFullAccess),
       engine:
         directory && project
           ? new SharedVoiceEngine({

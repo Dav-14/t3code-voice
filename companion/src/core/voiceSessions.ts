@@ -666,8 +666,11 @@ export class VoiceSessionManager implements VoiceSessions {
     }
     const budget = this.options.limits.dailyBudgetUsd;
     const today = this.dayOf(now);
-    const silenceLimitMs = this.silenceLimitMs();
+    const defaultSilenceMs = this.silenceLimitMs();
     for (const session of sessions) {
+      const silenceLimitMs = session.engineSession.workRunning
+        ? this.options.limits.idleMinutesWhileTasksRun * MINUTE_MS
+        : defaultSilenceMs;
       // A session on a plan spends no money: only the silence stops it.
       if (session.engine.billing !== "usd") {
         this.checkSilence(session, silenceLimitMs);

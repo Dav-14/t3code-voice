@@ -43,7 +43,7 @@ class ClosableTaskRegistry extends InMemoryTaskRegistry {
   }
 }
 
-function serve(store: InMemoryConfigStore, t3 = new FakeT3Connector()) {
+function serve(store: InMemoryConfigStore, t3 = new FakeT3Connector(), requireCodex = false) {
   const lines: string[] = [];
   const engines: VoiceEngineSettings[] = [];
   const engine = new FakeVoiceEngine();
@@ -83,6 +83,7 @@ function serve(store: InMemoryConfigStore, t3 = new FakeT3Connector()) {
     codexVoice: (settings) => {
       codexSettings.push(settings);
       return {
+        requireCodex,
         engine: Object.assign(codexEngine, {
           listModels: async () => [],
           listVoices: async () => [],
@@ -430,6 +431,22 @@ describe("voice sessions", () => {
     assert.deepEqual(run.codexSettings, [
       { model: "gpt-5.6-sol", reasoningEffort: "low", acceptedVersions: ["0.164.0"] },
     ]);
+    run.stop();
+    await run.done;
+  });
+
+  test("shared full access stays on Codex even with an API key available", async () => {
+    const run = serve(setUpStore(), new FakeT3Connector(), true);
+    await settle();
+    const open = () =>
+      run.started[0]?.voiceSessions.open("d1", { sdpOffer: "v=0", timeZone: null });
+    assert.equal((await open())?.status, "unavailable");
+    run.planQuota.reading = { lowestRemainingPercent: 50, limitReached: false };
+    run.codexEngine.failNextOpen = true;
+    assert.equal((await open())?.status, "unavailable");
+    assert.equal((await open())?.status, "opened");
+    assert.equal(run.engines.length, 0);
+    assert.equal(run.codexEngine.sessions.length, 1);
     run.stop();
     await run.done;
   });

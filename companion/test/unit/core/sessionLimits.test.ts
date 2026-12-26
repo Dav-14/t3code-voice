@@ -100,6 +100,35 @@ const WARNING = /je coupe dans 30 secondes/;
 const IDLE_STOP = /Je coupe la conversation/;
 
 describe("stopping after a silence", () => {
+  test("a shared turn extends only its own call until work ends", async () => {
+    const { clock, engine, open } = setup();
+    await open("working");
+    const working = engine.last;
+    working.workRunning = true;
+    await open("other");
+    clock.advance(4 * MINUTE);
+    await settle();
+    assert.equal(engine.last.closed, true);
+    assert.deepEqual(working.spoken, []);
+    working.workRunning = false;
+    clock.advance(5 * SECOND);
+    assert.match(working.spoken[0] ?? "", WARNING);
+    clock.advance(35 * SECOND);
+    await settle();
+    assert.equal(working.closed, true);
+  });
+
+  test("shared work still observes the configured task silence limit", async () => {
+    const { clock, engine, open } = setup({ limits: { idleMinutesWhileTasksRun: 6 } });
+    await open();
+    engine.last.workRunning = true;
+    clock.advance(6 * MINUTE - 30 * SECOND);
+    assert.match(engine.last.spoken[0] ?? "", WARNING);
+    clock.advance(35 * SECOND);
+    await settle();
+    assert.equal(engine.last.closed, true);
+  });
+
   test("warns after 2 min 30 of silence, then stops at 3 min", async () => {
     const { clock, engine, open } = setup();
     await open();

@@ -300,6 +300,7 @@ export class FakeDeviceAuth implements DeviceAuth {
 
 /** A voice session the fake engine opened: what the core sent to it. */
 export interface FakeVoiceSession extends VoiceSession {
+  workRunning?: boolean;
   readonly request: VoiceSessionRequest;
   readonly toolResults: Array<{ callId: string; result: unknown }>;
   /** What the core asked the engine to say, in order. */

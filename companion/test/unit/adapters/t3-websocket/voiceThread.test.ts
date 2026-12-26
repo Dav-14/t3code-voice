@@ -176,3 +176,132 @@ test("test binaries cannot be selected for remote T3 servers", async () => {
   await assert.rejects(backend.ensureVoiceProvider(), /loopback/);
   assert.equal(transport.lastConnection().requests.length, 0);
 });
+
+const turn = {
+  threadId: "voice",
+  projectId: "project",
+  codex: "12345678-1234-1234-1234-123456789012",
+  nonce: "aa".repeat(16),
+  requestId: "bb".repeat(16),
+};
+const idle = {
+  thread: {
+    id: turn.threadId,
+    projectId: turn.projectId,
+    archivedAt: null,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    providerInstanceId: "codex_voice",
+    modelSelection: { instanceId: "codex_voice" },
+    activeProviderThreadId: "provider",
+  },
+  providerThreads: [
+    {
+      id: "provider",
+      driver: "codex",
+      providerInstanceId: "codex_voice",
+      appThreadId: turn.threadId,
+      nativeThreadRef: { nativeId: turn.codex },
+      status: "idle",
+    },
+  ],
+  runs: [],
+  runtimeRequests: [],
+};
+
+test("voice work requires a live matching full-access provider, project and idle thread", async () => {
+  for (const [version, access] of [
+    ["0.1.9", true],
+    ["0.1.17", false],
+  ] as const) {
+    const { backend, connection } = await fixture(version, access);
+    await assert.rejects(
+      backend.requestVoiceTurn({ ...turn, signal: new AbortController().signal }),
+    );
+    assert.equal(connection.requests.length, 0);
+  }
+  const { backend, connection } = await fixture("0.1.17", true);
+  for (const change of [
+    ...[
+      { id: "other" },
+      { projectId: "other" },
+      { archivedAt: "today" },
+      { runtimeMode: "approval-required" },
+      { providerInstanceId: "other" },
+      { modelSelection: { instanceId: "other" } },
+      { interactionMode: "plan" },
+      { activeProviderThreadId: "missing" },
+    ].map((patch) => ({ thread: { ...idle.thread, ...patch } })),
+    ...[
+      { driver: "other" },
+      { providerInstanceId: "other" },
+      { appThreadId: "other" },
+      { nativeThreadRef: { nativeId: "other" } },
+      { status: "active" },
+    ].map((patch) => ({ providerThreads: [{ ...idle.providerThreads[0], ...patch }] })),
+    { runs: [{ status: "running" }] },
+    { runs: [{ status: "queued" }] },
+    { runtimeRequests: [{ status: "pending" }] },
+  ]) {
+    connection.responses.set("orchestration.getThreadProjection", { ...idle, ...change });
+    await assert.rejects(
+      backend.requestVoiceTurn({ ...turn, signal: new AbortController().signal }),
+      /safely/,
+    );
+  }
+  const controller = new AbortController();
+  connection.answer = () => {
+    controller.abort();
+    return idle;
+  };
+  await assert.rejects(backend.requestVoiceTurn({ ...turn, signal: controller.signal }));
+  assert.ok(connection.requests.every((r) => r.tag === "orchestration.getThreadProjection"));
+});
+
+for (const status of ["running", "queued", "completed"]) {
+  test(`voice hangup targets only its own message when ${status}`, async () => {
+    const { backend, connection } = await fixture("0.1.17", true);
+    const signal = new AbortController();
+    connection.responses.set("orchestration.getThreadProjection", idle);
+    await backend.requestVoiceTurn({ ...turn, signal: signal.signal });
+    const messageId = `voice-work-${turn.nonce}-${turn.requestId}`;
+    assert.deepEqual(connection.requests.at(-1), {
+      tag: "orchestration.dispatchCommand",
+      payload: {
+        type: "message.dispatch",
+        commandId: messageId,
+        messageId,
+        threadId: "voice",
+        createdBy: "user",
+        creationSource: "mobile",
+        text: `T3VOICE-WORK:${turn.nonce}:${turn.requestId}`,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      },
+    });
+    connection.responses.set("orchestration.getThreadProjection", {
+      runs: [
+        { id: "other", userMessageId: "other", status: "running" },
+        { id: "own", userMessageId: messageId, status },
+      ],
+    });
+    signal.abort();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const commands = connection.requests
+      .filter((r) => r.tag === "orchestration.dispatchCommand")
+      .slice(1);
+    assert.deepEqual(
+      commands.map((r) => r.payload),
+      status === "completed"
+        ? []
+        : [
+            {
+              type: status === "queued" ? "queued-run.cancel" : "run.interrupt",
+              threadId: "voice",
+              runId: "own",
+              commandId: `${messageId}-stop-own`,
+            },
+          ],
+    );
+  });
+}
