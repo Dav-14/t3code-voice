@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>T3 Voice</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/jsQR.js" defer></script>
+  <script src="/renderer.js" type="module"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span id="assistant-name">T3 Voice</span></h1>
+      <p class="server" id="server" hidden></p>
+      <nav id="toolbar" aria-label="Compagnon" hidden>
+        <button id="compact" class="quiet" type="button" aria-pressed="false">Mini-compagnon</button>
+        <button id="open-history" class="quiet" type="button">Historique vocal</button>
+        <button id="open-settings" class="quiet" type="button">Réglages vocaux</button>
+      </nav>
+    </header>
+
+    <section id="pairing" class="panel setup" hidden aria-labelledby="pair-title">
+      <h2 id="pair-title">Jumeler ce poste</h2>
+      <p>Sur le serveur vocal, lance <code>t3-voice pair</code>, puis colle une capture du QR code dans cette fenêtre.</p>
+      <label class="file">
+        <span class="qr-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span>Choisir l’image du QR code</span>
+        <input id="qr-file" type="file" accept="image/png,image/jpeg,image/webp">
+      </label>
+      <details>
+        <summary>Utiliser un lien de jumelage</summary>
+        <form id="pair-form">
+          <label for="pair-link">Lien du QR code</label>
+          <div class="form-actions">
+            <input id="pair-link" type="password" placeholder="t3voice://pair?…" autocomplete="off" required>
+            <button type="submit">Jumeler</button>
+          </div>
+        </form>
+      </details>
+    </section>
+
+    <section id="conversation" class="panel conversation" data-state="idle" hidden aria-label="Conversation vocale">
+      <div class="voice-stage">
+        <div class="orb" aria-hidden="true">
+          <div class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+      </div>
+      <p id="call-state" class="call-state" role="status" tabindex="-1"></p>
+      <div class="call-actions">
+        <button id="start" type="button">Parler</button>
+        <button id="mute" class="secondary" type="button" hidden>Couper le micro</button>
+        <button id="end" class="end" type="button" hidden>Terminer</button>
+      </div>
+    </section>
+    <details id="live-transcript" class="panel content" hidden>
+      <summary>Transcription en direct</summary>
+      <pre id="live-text"></pre>
+      <button id="clear-transcript" class="quiet" type="button">Effacer de l’écran</button>
+    </details>
+    <section id="activity" class="content" aria-labelledby="activity-title" hidden>
+      <div class="section-heading">
+        <h2 id="activity-title">Activité T3</h2>
+        <button id="refresh-activity" class="quiet" type="button">Actualiser</button>
+      </div>
+      <p id="activity-status" role="status"></p>
+      <div id="activity-lists"></div>
+    </section>
+    <footer>
+      <p id="feedback" role="status" aria-live="polite"></p>
+      <small id="shortcut" hidden></small>
+      <button id="forget" class="quiet" type="button" hidden>Oublier le jumelage</button>
+    </footer>
+  </main>
+
+  <dialog id="history-dialog" aria-labelledby="history-title">
+    <div class="section-heading">
+      <h2 id="history-title">Historique vocal</h2>
+      <form method="dialog"><button class="quiet" type="submit">Fermer</button></form>
+    </div>
+    <p id="history-status" role="status"></p>
+    <button id="history-list-button" class="quiet" type="button" hidden>Retour à l’historique</button>
+    <ul id="history-list" class="rows"></ul>
+    <div id="history-detail" hidden>
+      <pre id="history-text"></pre>
+      <div class="form-actions">
+        <button id="export-transcript" class="secondary" type="button" hidden>Archiver pour le Brain</button>
+        <button id="delete-transcript" class="end" type="button">Supprimer</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <div class="section-heading">
+      <h2 id="settings-title">Réglages vocaux</h2>
+      <form method="dialog"><button class="quiet" type="submit">Fermer</button></form>
+    </div>
+    <p id="settings-status" role="status"></p>
+    <form id="settings-form" hidden>
+      <fieldset>
+        <label>Nom du compagnon <input name="assistantName" maxlength="32"></label>
+        <label>Longueur des réponses
+          <select name="verbosity">
+            <option value="minimal">Minimale</option>
+            <option value="concise">Concise</option>
+            <option value="detailed">Détaillée</option>
+          </select>
+        </label>
+        <label>Instructions <textarea name="instructions" rows="3" maxlength="1200"></textarea></label>
+        <label>Modèle Codex <select name="codexModel"></select></label>
+        <label>Effort de raisonnement <select name="codexReasoningEffort"></select></label>
+        <label>Voix <select name="codexVoice"></select></label>
+        <div class="form-actions">
+          <button id="preview-voice" class="secondary" type="button">Écouter la voix</button>
+          <button id="reset-settings" class="quiet" type="button">Valeurs par défaut</button>
+          <button type="submit">Enregistrer</button>
+        </div>
+      </fieldset>
+    </form>
+  </dialog>
+</body>
+</html>

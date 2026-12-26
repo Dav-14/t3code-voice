@@ -1,0 +1,5 @@
+{
+  "root": true,
+  "formatter": { "indentStyle": "space" },
+  "files": { "includes": ["**", "!**/out", "!**/node_modules"] }
+}

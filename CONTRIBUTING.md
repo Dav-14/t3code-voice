@@ -23,6 +23,7 @@ a pull request.
 |---|---|
 | Companion (`companion/`) | Node 22.18 or later. Linux or macOS. No T3 server, no Mac, no iPhone for the unit tests. |
 | iPhone app (`ios/`) | A Mac with Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen). An iPhone on iOS 18+ for anything audio. |
+| Desktop app (`desktop/`) | Node 22.18 or later. Windows or macOS for microphone and secure-storage checks. |
 | Integration tests | A T3 Code binary. The tests start their own throwaway `t3 serve`. |
 
 ## Companion
@@ -74,6 +75,11 @@ Pick your signing team in Xcode (a free personal team works). Run the tests with
 - Code that talks to iOS (Keychain, network, WebRTC, Face ID, Live Activity) goes in
   `App/Device/` and stays thin.
 - Views stay thin and are checked by hand on an iPhone.
+
+## Desktop app
+
+Run `npm ci`, `npm run lint`, `npm test` and `npm start` in `desktop/`.
+See the [desktop guide](desktop/README.md) for packaging and audio checks.
 
 ## House rules
 
