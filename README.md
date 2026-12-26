@@ -29,7 +29,7 @@ from Siri, the Action Button or Control Center.
 The standalone engine asks for spoken confirmation before sensitive actions.
 With the shared socket, T3 controls permissions. In full-access mode,
 explicit requests skip the extra spoken confirmation. T3 and MCP policies
-still apply. Enter secrets only through secure input.
+still apply. Voice never collects passwords.
 
 After a companion restart, iOS can open a fresh session without replaying
 commands. On iOS, Windows and macOS, eligible calls can use the device's
@@ -132,3 +132,5 @@ and [discussions](https://github.com/thomaseude/t3code-voice/discussions).
 Translations of the app and assistant are welcome.
 
 [MIT](LICENSE) · Unofficial community project, independent of T3 Tools, Inc. and the T3 Code team.
+
+The [server release workflow](companion/README.md#server-image-releases) publishes stable `voice-vX.Y.Z` images independently of the client builds.

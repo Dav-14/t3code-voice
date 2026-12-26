@@ -68,6 +68,32 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       }),
   };
 
+  function notFound(
+    request: IncomingMessage,
+    response: ServerResponse,
+    route:
+      | "repositories"
+      | "voice-preview"
+      | "transcript-sync"
+      | "transcript-export"
+      | "transcripts"
+      | "session-close"
+      | "session-event"
+      | "unstripped-prefix"
+      | "sessions-unmatched"
+      | "other",
+  ) {
+    // Use a fresh reference, never a request header, path, device or session ID.
+    const id = randomUUID();
+    const method = ["GET", "POST", "PUT", "DELETE"].includes(request.method ?? "")
+      ? request.method
+      : "other";
+    response.setHeader("t3voice-error-id", id);
+    response.setHeader("cache-control", "no-store");
+    log(`t3-voice: HTTP 404 method=${method} route=${route} id=${id}`);
+    return sendJson(response, 404, { error: "not_found" });
+  }
+
   async function handle(request: IncomingMessage, response: ServerResponse) {
     const peer = request.socket.remoteAddress ?? "unknown";
     const fromProxy = isLoopback(peer) && hasForwardingHeader(request);
@@ -102,7 +128,7 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       case "GET /repositories":
       case "PUT /repositories": {
         if (options.repositories.managedByServer)
-          return sendJson(response, 404, { error: "not_found" });
+          return notFound(request, response, "repositories");
         response.setHeader("cache-control", "no-store");
         try {
           if (request.method === "GET") {
@@ -184,7 +210,7 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
           return response.end();
         }
       }
-      return sendJson(response, 404, { error: "not_found" });
+      return notFound(request, response, "voice-preview");
     }
     if (path === "/transcripts" || path.startsWith("/transcripts/")) {
       response.setHeader("cache-control", "no-store");
@@ -199,12 +225,12 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
         if (typeof body?.text !== "string" || Object.keys(body).length !== 1)
           return sendJson(response, 400, { error: "invalid_transcript" });
         if (!(await options.repositories.forSession(deviceId))?.archiveVoice)
-          return sendJson(response, 404, { error: "not_found" });
+          return notFound(request, response, "transcript-sync");
         switch (history.syncTranscript(deviceId, syncId, body.text)) {
           case "invalid":
             return sendJson(response, 400, { error: "invalid_transcript" });
           case "missing":
-            return sendJson(response, 404, { error: "not_found" });
+            return notFound(request, response, "transcript-sync");
           case "conflict":
             return sendJson(response, 409, { error: "transcript_conflict" });
           case "saved":
@@ -216,7 +242,7 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       if (exportId && request.method === "POST") {
         if (hasBody(request)) return sendJson(response, 400, { error: "unexpected_body" });
         const transcript = history.transcript(deviceId, exportId);
-        if (!transcript) return sendJson(response, 404, { error: "not_found" });
+        if (!transcript) return notFound(request, response, "transcript-export");
         if (transcript.bothSpeakers) return sendJson(response, 503, { error: "export_disabled" });
         const archive = await options.repositories.archive(
           deviceId,
@@ -227,7 +253,7 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
           const exported = await archive.save(transcript, () =>
             history.canPublish(deviceId, exportId),
           );
-          if (exported === "gone") return sendJson(response, 404, { error: "not_found" });
+          if (exported === "gone") return notFound(request, response, "transcript-export");
           if (exported === "conflict") return sendJson(response, 409, { error: "export_conflict" });
           history.markExported(deviceId, exportId);
         } catch {
@@ -257,7 +283,7 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
         response.writeHead(204);
         return response.end();
       }
-      return sendJson(response, 404, { error: "not_found" });
+      return notFound(request, response, "transcripts");
     }
     const eventsOf = /^\/sessions\/([A-Za-z0-9_-]{1,64})\/events$/.exec(path)?.[1];
     if (request.method === "POST" && eventsOf !== undefined) {
@@ -272,11 +298,19 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
     }
     if (request.method === "DELETE" && sessionId !== undefined) {
       const closed = await options.voiceSessions.close(authentication.device.id, sessionId);
-      if (!closed) return sendJson(response, 404, { error: "not_found" });
+      if (!closed) return notFound(request, response, "session-close");
       response.writeHead(204);
       return response.end();
     }
-    return sendJson(response, 404, { error: "not_found" });
+    return notFound(
+      request,
+      response,
+      path.startsWith("/t3-voice/")
+        ? "unstripped-prefix"
+        : path.startsWith("/sessions/")
+          ? "sessions-unmatched"
+          : "other",
+    );
   }
 
   async function openSession(request: IncomingMessage, response: ServerResponse, deviceId: string) {
@@ -340,7 +374,7 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       return sendJson(response, 400, { error: "invalid_event" });
     }
     if (!options.voiceSessions.handleEvent(deviceId, sessionId, type)) {
-      return sendJson(response, 404, { error: "not_found" });
+      return notFound(request, response, "session-event");
     }
     response.writeHead(204);
     return response.end();

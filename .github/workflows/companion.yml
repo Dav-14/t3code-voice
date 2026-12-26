@@ -3,13 +3,18 @@ name: companion
 on:
   push:
     branches: [main]
+    tags: ["voice-v*"]
   pull_request:
     paths:
       - "companion/**"
       - ".github/workflows/companion.yml"
 
+permissions:
+  contents: read
+
 jobs:
   check:
+    name: Tests (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -18,7 +23,9 @@ jobs:
       run:
         working-directory: companion
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
@@ -29,3 +36,95 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  image:
+    name: Build server image
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      image-id: ${{ steps.build.outputs.id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(bash companion/image/version.sh "$GITHUB_REF_NAME")
+          git merge-base --is-ancestor HEAD origin/main
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - id: build
+        env:
+          VERSION: ${{ steps.version.outputs.version || 'dev' }}
+        run: |
+          docker build --platform linux/amd64 -t voice:tested \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" companion
+          echo "id=$(docker image inspect -f '{{.Id}}' voice:tested)" >> "$GITHUB_OUTPUT"
+      - name: Smoke test the packaged server offline
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp voice:tested help
+          docker run --rm --network none --read-only --tmpfs /tmp --entrypoint sh voice:tested -ec '
+            test "$(id -u)" = 1000
+            command -v flock
+            node -e "require(\"node:tls\").createSecureContext({ca: require(\"node:fs\").readFileSync(process.env.SSL_CERT_FILE)})"
+            codex --version
+          '
+      - if: github.ref_type == 'tag'
+        run: docker save voice:tested -o server.tar
+      - if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: voice-server
+          path: server.tar
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    name: Release server image
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [check, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency: voice-release-${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: voice-server
+      - name: Publish the tested image to Harbor
+        env:
+          REPOSITORY: ${{ vars.T3_HARBOR_REPOSITORY }}
+          HARBOR_USERNAME: ${{ secrets.T3_HARBOR_USERNAME }}
+          HARBOR_TOKEN: ${{ secrets.T3_HARBOR_TOKEN }}
+          IMAGE_ID: ${{ needs.image.outputs.image-id }}
+          VERSION: ${{ needs.image.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "voice-v$VERSION"
+          docker load -i server.tar
+          test "$(docker image inspect -f '{{.Id}}' voice:tested)" = "$IMAGE_ID"
+          [[ "$REPOSITORY" =~ ^[a-z0-9.-]+/t3-code/voice$ ]]
+          : "${HARBOR_USERNAME:?Configure T3_HARBOR_USERNAME}"
+          : "${HARBOR_TOKEN:?Configure T3_HARBOR_TOKEN}"
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d)
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$HARBOR_TOKEN" | docker login "${REPOSITORY%%/*}" -u "$HARBOR_USERNAME" --password-stdin
+          unset HARBOR_TOKEN
+          image="$REPOSITORY:$GITHUB_REF_NAME"
+          if docker pull "$image" 2>pull.err; then
+            test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$GITHUB_SHA"
+            echo "Already published $image" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          grep -Eiq 'manifest unknown|manifest_unknown|name unknown|name_unknown' pull.err || { cat pull.err >&2; exit 1; }
+          docker tag voice:tested "$image"
+          docker push "$image" | tee "$RUNNER_TEMP/push.log"
+          digest=$(sed -nE 's/.*digest: (sha256:[0-9a-f]{64}).*/\1/p' "$RUNNER_TEMP/push.log")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools inspect "$REPOSITORY@$digest" >/dev/null
+          echo "$image@$digest" >> "$GITHUB_STEP_SUMMARY"

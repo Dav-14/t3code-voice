@@ -1,0 +1,11 @@
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!tsconfig*.json
+!src/
+!src/**
+!image/
+!image/codex/
+!image/codex/package.json
+!image/codex/package-lock.json
