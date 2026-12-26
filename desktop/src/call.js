@@ -48,7 +48,7 @@ export function createCall({
     audio.srcObject = null;
 
     stopping = voice
-      .end()
+      .end(current.snapshot)
       .then(
         () => update("idle", message),
         () =>
@@ -72,7 +72,9 @@ export function createCall({
         live: false,
         muted: false,
         mutePending: false,
-        transcript: createTranscript(),
+        transcript: createTranscript((text) => {
+          call.snapshot = text;
+        }),
       };
       active = call;
       const isCurrent = () => active === call;
@@ -222,7 +224,7 @@ export function createCall({
     },
 
     clearTranscript() {
-      if (active) active.transcript = createTranscript();
+      active?.transcript.clearDisplay();
       showTranscript("");
     },
 

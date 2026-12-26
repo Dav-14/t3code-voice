@@ -84,3 +84,56 @@ test("the desktop client pairs and calls the existing companion HTTP adapter", a
     [device.id, "fake-call", "close"],
   ]);
 });
+
+test("desktop repairs only an opted-in call after close, even after restart", async (t) => {
+  const events = [];
+  const synced = Promise.withResolvers();
+  let enabled = false;
+  const text = "Vous · Bonjour\n\nAssistant · Salut";
+  const server = await startHttpApi({
+    host: "127.0.0.1",
+    port: 0,
+    auth: {
+      authenticate: async () => ({
+        device: { id: "d1" },
+        replacementToken: null,
+      }),
+    },
+    preferences: { current: async () => ({}) },
+    repositories: { forSession: async () => ({ archiveVoice: enabled }) },
+    voiceSessions: {
+      open: async () => ({
+        status: "opened",
+        sessionId: "current",
+        sdpAnswer: "v=0 answer",
+      }),
+      close: async () => {
+        events.push("close");
+        return false;
+      },
+      syncTranscript(device, id, body) {
+        events.push([device, id, body]);
+        synced.resolve();
+        return "saved";
+      },
+    },
+  });
+  t.after(() => server.close());
+  const call = createSession(
+    createCompanion({
+      store: {
+        current: () => ({
+          baseUrl: "https://voice.example.test",
+          token: "test",
+        }),
+      },
+      fetch: (url, opts) => fetch(new URL(url.pathname, server.url), opts),
+    }),
+  );
+  for (enabled of [false, true]) {
+    await call.open("v=0 offer", "UTC");
+    await Promise.all([call.end(text), call.end(text)]);
+  }
+  await synced.promise;
+  assert.deepEqual(events, ["close", "close", ["d1", "current", text]]);
+});

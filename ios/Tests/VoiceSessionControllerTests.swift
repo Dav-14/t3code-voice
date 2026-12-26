@@ -404,6 +404,155 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(transport.requests.last).httpMethod, "DELETE")
     }
 
+    // MARK: Companion restarts
+
+    private let monitored = response(201, json: #"{"sessionId":"s1","sdp":"answer","serverInstance":"a"}"#)
+    private let restarted = response(200, json: #"{"active":false,"serverInstance":"b"}"#)
+    private let replacement = response(201, json: #"{"sessionId":"s2","sdp":"new","serverInstance":"b"}"#)
+
+    private func startMonitoredSession() async {
+        transport.responses = [monitored]
+        await controller.start()
+        await call.emit(.sessionStarted)
+    }
+
+    func testHeartbeatRebuildsPeerAfterRestartWithoutReplayingSpeechOrUnmuting() async throws {
+        await startMonitoredSession()
+        transport.responses = [response(204), restarted, replacement, response(204)]
+        await controller.toggleMute()
+        await call.emit(.speech(.user, stream: .live, delta: "Avant", eventID: "one"))
+
+        await controller.checkSession()
+
+        let heartbeat = transport.requests[2]
+        XCTAssertEqual(heartbeat.httpMethod, "GET")
+        XCTAssertEqual(heartbeat.url?.path, "/sessions/s1")
+        XCTAssertEqual(heartbeat.value(forHTTPHeaderField: "Authorization"), "Bearer device-token-1")
+        XCTAssertEqual(heartbeat.cachePolicy, .reloadIgnoringLocalCacheData)
+        XCTAssertTrue(call.hungUp)
+        XCTAssertEqual(controller.state, .connecting)
+        XCTAssertEqual(authenticator.askCount, 1)
+        XCTAssertEqual(transport.jsonBody(of: transport.requests[3]), ["sdp": "v=0 offer", "timeZone": "Europe/Paris", "recoverFrom": "s1"])
+        let newCall = try XCTUnwrap(calls.dropFirst().first)
+        XCTAssertTrue(newCall.muted)
+        XCTAssertEqual(newCall.acceptedAnswer, "new")
+        await call.emit(.sessionClosed)
+        await newCall.emit(.sessionStarted)
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertEqual(transport.requests.last?.url?.path, "/sessions/s2/events")
+        await newCall.emit(.speech(.user, stream: .codex, delta: "Après", eventID: "one"))
+        XCTAssertEqual(controller.transcript, "Vous · Avant\n\nVous · Après")
+        await controller.end()
+    }
+
+    func testSessionStartedDuringAcceptKeepsTheHeartbeatInsteadOfAStartupTimeout() async {
+        let scheduled = expectation(description: "Heartbeat scheduled")
+        controller = makeController(startsDuringAccept: true, wait: { duration in
+            XCTAssertEqual(duration, .seconds(5))
+            scheduled.fulfill()
+            throw CancellationError()
+        })
+        transport.responses = [monitored]
+        await controller.start()
+        await fulfillment(of: [scheduled], timeout: 3)
+        XCTAssertEqual(controller.state, .live(muted: false))
+        await controller.end()
+    }
+
+    func testExpiredRecoveryDoesNotReopenTheMicrophone() async {
+        await startMonitoredSession()
+        transport.responses = [restarted]
+        await controller.checkSession(deadline: ContinuousClock().now - .seconds(1))
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertTrue(call.hungUp)
+        XCTAssertEqual(calls.count, 1)
+    }
+
+    func testHeartbeatKeepsTheSameLivePeerOnTheSameServer() async {
+        await startMonitoredSession()
+        transport.responses = [response(200, json: #"{"active":true,"serverInstance":"a"}"#)]
+        await controller.checkSession()
+        XCTAssertEqual(controller.state, .live(muted: false))
+        XCTAssertFalse(call.hungUp)
+        XCTAssertEqual(calls.count, 1)
+        await controller.end()
+    }
+
+    func testSessionClosedDuringRestartChecksInstanceBeforeReopening() async {
+        await startMonitoredSession()
+        transport.responses = [restarted, replacement]
+        await call.emit(.sessionClosed)
+        XCTAssertTrue(call.hungUp)
+        XCTAssertEqual(calls.count, 2)
+        XCTAssertEqual(controller.state, .connecting)
+        await controller.end()
+    }
+
+    func testPeerClosingBeforeTheServerFinalizesHistoryClosesTheActiveCall() async {
+        await startMonitoredSession()
+        transport.responses = [response(200, json: #"{"active":true,"serverInstance":"a"}"#), response(204)]
+        await call.emit(.sessionClosed)
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertEqual(transport.requests.map(\.httpMethod), ["POST", "GET", "DELETE"])
+    }
+
+    func testSameInstanceNeverReopensAnEndedSession() async {
+        await startMonitoredSession()
+        transport.responses = [response(200, json: #"{"active":false,"serverInstance":"a"}"#)]
+        await call.emit(.sessionClosed)
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(transport.requests.map(\.httpMethod), ["POST", "GET"])
+    }
+
+    func testEndDuringHeartbeatPreventsReconnect() async {
+        await startMonitoredSession()
+        let transport = transport!, controller = controller!
+        transport.responses = [response(204), restarted]
+        transport.whileWaiting = { [unowned transport] in
+            transport.whileWaiting = nil
+            await controller.end()
+        }
+        await controller.checkSession()
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(transport.requests.map(\.httpMethod), ["POST", "GET", "DELETE"])
+    }
+
+    func testRePairingDoesNotTransferTheCall() async {
+        await startMonitoredSession()
+        store.connection = CompanionConnection(companionURL: paired.companionURL, token: "other")
+        await controller.checkSession()
+        XCTAssertEqual(controller.lastFailure, .unauthorized)
+        XCTAssertEqual(transport.requests.map(\.httpMethod), ["POST", "DELETE"])
+        XCTAssertTrue(call.hungUp)
+    }
+
+    func testTransientOutageBeforeRestartRetriesOnlyTheProbe() async {
+        controller = makeController(wait: { duration in
+            guard duration == .seconds(4) else { throw CancellationError() }
+        })
+        await startMonitoredSession()
+        transport.responses = [response(503), restarted, replacement]
+        await call.emit(.lost)
+        XCTAssertEqual(transport.requests.map(\.httpMethod), ["POST", "GET", "GET", "POST"])
+        XCTAssertEqual(calls.count, 2)
+        await controller.end()
+    }
+
+    func testOutageStopsRetryingAndClosesMicrophone() async {
+        controller = makeController(wait: { duration in
+            guard duration == .seconds(4) else { throw CancellationError() }
+        })
+        await startMonitoredSession()
+        transport.responses = Array(repeating: response(503), count: 12)
+        await call.emit(.lost)
+        XCTAssertEqual(transport.requests.filter { $0.httpMethod == "GET" }.count, 12)
+        XCTAssertTrue(call.hungUp)
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertEqual(controller.lastFailure, .companionUnreachable)
+    }
+
     // MARK: Ending
 
     func testTheEndButtonClosesTheMicrophoneAndTheSessionOnTheCompanion() async throws {
@@ -766,7 +915,10 @@ final class VoiceSessionControllerTests: XCTestCase {
 
     // MARK: Helpers
 
-    private func makeController(callStartError: Error? = nil, acceptError: Error? = nil) -> VoiceSessionController {
+    private func makeController(
+        callStartError: Error? = nil, acceptError: Error? = nil, startsDuringAccept: Bool = false,
+        wait: @escaping @MainActor (Duration) async throws -> Void = { _ in throw CancellationError() }
+    ) -> VoiceSessionController {
         VoiceSessionController(
             client: CompanionClient(transport: transport, store: store),
             authenticator: authenticator,
@@ -774,11 +926,12 @@ final class VoiceSessionControllerTests: XCTestCase {
                 let call = FakeVoiceCall()
                 call.startError = callStartError
                 call.acceptError = acceptError
+                call.startsDuringAccept = startsDuringAccept
                 calls.append(call)
                 return call
             },
             feedback: feedback,
-            timeZone: "Europe/Paris"
+            timeZone: "Europe/Paris", wait: wait
         )
     }
 }

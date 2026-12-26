@@ -47,3 +47,28 @@ test("the live transcript accepts speech, skips mirrors and ignores other events
     "Vous · Salut\n\nAssistant · Bonjour",
   );
 });
+
+test("repair groups consecutive speech, deduplicates events and drops oversized copies", () => {
+  let snapshot;
+  const receive = createTranscript((value) => {
+    snapshot = value;
+  });
+  for (const [id, text] of [
+    ["a", "Bon"],
+    ["a", "Bon"],
+    ["b", "jour"],
+  ])
+    receive({ type: "input_transcript.added", item: { id, text } });
+  receive.clearDisplay();
+  assert.equal(
+    receive({ type: "response.output_audio_transcript.delta", delta: "Salut" }),
+    "Assistant · Salut",
+  );
+  assert.equal(snapshot, "Vous · Bonjour\n\nAssistant · Salut");
+  receive({
+    type: "response.output_audio_transcript.delta",
+    delta: "x".repeat(32768),
+  });
+  receive({ type: "response.output_audio_transcript.delta", delta: "y" });
+  assert.equal(snapshot, undefined);
+});

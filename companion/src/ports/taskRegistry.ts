@@ -73,6 +73,8 @@ export interface TaskRegistry {
   recoverTranscripts(): void;
   /** Speech from the last 100 closed sessions per paired device. */
   saveTranscript(deviceId: string, transcript: AssistantTranscript, target?: ExportTarget): void;
+  /** Compare and swap only the text of a private, untruncated two-speaker record. */
+  extendTranscript(deviceId: string, id: string, expected: string, text: string): boolean;
   nextExport(): ExportJob | null;
   exportTarget(deviceId: string, id: string): ExportTarget | null;
   finishExport(id: string, retryAt: number | null): void;

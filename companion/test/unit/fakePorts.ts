@@ -480,6 +480,12 @@ export class InMemoryTaskRegistry implements TaskRegistry {
   transcript(deviceId: string, id: string) {
     return this.history.get(deviceId)?.find((record) => record.id === id) ?? null;
   }
+  extendTranscript(deviceId: string, id: string, expected: string, text: string) {
+    const item = this.transcript(deviceId, id);
+    if (!item?.bothSpeakers || item.truncated || item.text !== expected) return false;
+    item.text = text;
+    return true;
+  }
   deleteTranscript(deviceId: string, id: string) {
     if (this.checkpoints.get(id)?.deviceId === deviceId) this.checkpoints.delete(id);
     const records = this.history.get(deviceId) ?? [];

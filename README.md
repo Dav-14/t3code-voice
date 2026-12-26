@@ -28,8 +28,12 @@ from Siri, the Action Button or Control Center.
 
 The standalone engine asks for spoken confirmation before sensitive actions.
 With the shared socket, T3 controls permissions. In full-access mode,
-commands can run without an approval prompt. A spoken confirmation is
-an instruction to the model, not an enforced security boundary.
+explicit requests skip the extra spoken confirmation. T3 and MCP policies
+still apply. Enter secrets only through secure input.
+
+After a companion restart, iOS can open a fresh session without replaying
+commands. On iOS, Windows and macOS, eligible calls can use the device's
+speech text to fill gaps in saved Voice history. This does not update Brain.
 While a session is open, it announces updates to tasks you follow.
 
 The circle reacts to the louder of two audio tracks, your microphone and the

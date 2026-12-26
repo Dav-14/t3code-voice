@@ -9,6 +9,7 @@ import type {
   OpenSessionResult,
   PreviewPlayback,
   SessionEvent,
+  TranscriptSyncResult,
   VoiceSessions,
 } from "../ports/apiServer.ts";
 import type { Clock } from "../ports/clock.ts";
@@ -129,6 +130,35 @@ const HOUR_MS = 60 * MINUTE_MS;
 const RETENTION_MS = 30 * 24 * HOUR_MS;
 const MAX_TRANSCRIPT_LENGTH = 32_768;
 
+// Accept a more complete snapshot only when it preserves every recorded turn
+// in order. A checkpoint may end mid-sentence. Never concatenate two streams
+// or treat phone history as live speech, an approval or a tool request.
+function extendsHistory(recorded: string, snapshot: string) {
+  if (snapshot.length <= recorded.length) return false;
+  const boundary = /\n\n(?=(?:Vous|Assistant) · )/u;
+  const turns = recorded.split(boundary);
+  const candidate = snapshot.split(boundary);
+  // When one speaker never reached the server, their absence also removed
+  // all turn boundaries. Require an exact match of the surviving channel.
+  if (turns.length === 1) {
+    const label = recorded.startsWith("Vous · ") ? "Vous · " : "Assistant · ";
+    const sameSpeaker = candidate.filter((turn) => turn.startsWith(label));
+    if (
+      sameSpeaker.length > 1 &&
+      sameSpeaker.length < candidate.length &&
+      sameSpeaker.map((turn) => turn.slice(label.length)).join("") === recorded.slice(label.length)
+    )
+      return true;
+  }
+  let index = 0;
+  for (const turn of candidate) {
+    const expected = turns[index];
+    if (expected === undefined) break;
+    if (turn === expected || (index === turns.length - 1 && turn.startsWith(expected))) index++;
+  }
+  return index === turns.length;
+}
+
 /** How often open sessions are checked for a silence and for the budget. */
 const LIMIT_CHECK_MS = 5_000;
 
@@ -221,6 +251,21 @@ export class VoiceSessionManager implements VoiceSessions {
   transcript(deviceId: string, id: string) {
     this.purgeExpired();
     return this.options.registry.transcript(deviceId, id);
+  }
+
+  syncTranscript(deviceId: string, id: string, text: string): TranscriptSyncResult {
+    if (text.length > MAX_TRANSCRIPT_LENGTH || text.includes("\0") || /[\uD800-\uDFFF]/u.test(text))
+      return "invalid";
+    const snapshot = scrubSecrets(text.trim());
+    if (snapshot.length > MAX_TRANSCRIPT_LENGTH || !/^(?:Vous|Assistant) · /u.test(snapshot))
+      return "invalid";
+    const current = this.transcript(deviceId, id);
+    if (!current?.bothSpeakers) return "missing";
+    if (current.text === snapshot) return "saved";
+    if (current.truncated || !extendsHistory(current.text, snapshot)) return "conflict";
+    return this.options.registry.extendTranscript(deviceId, id, current.text, snapshot)
+      ? "saved"
+      : "conflict";
   }
 
   deleteTranscript(deviceId: string, id: string) {
@@ -327,6 +372,11 @@ export class VoiceSessionManager implements VoiceSessions {
     });
   }
 
+  sessionState(deviceId: string, sessionId: string): "active" | "inactive" | "restarting" {
+    if (this.stopping) return "restarting";
+    return this.byDevice.get(deviceId)?.id === sessionId ? "active" : "inactive";
+  }
+
   handleEvent(deviceId: string, sessionId: string, event: SessionEvent): boolean {
     const session = this.byDevice.get(deviceId);
     if (session === undefined || session.id !== sessionId) return false;
@@ -362,6 +412,9 @@ export class VoiceSessionManager implements VoiceSessions {
     if ((apiEngine === null && plan === undefined) || this.stopping) {
       return { status: "unavailable" };
     }
+    // Check inside the device queue so a late reconnect cannot evict a newer call.
+    if (request.recovery && (this.byDevice.has(deviceId) || this.previews.has(deviceId)))
+      return { status: "busy" };
     // One session per device: a new start (after an app crash, say) replaces the old one,
     // which would otherwise keep costing until it ends on its own.
     const preview = this.previews.get(deviceId);

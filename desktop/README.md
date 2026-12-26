@@ -13,6 +13,14 @@ The pairing token is stored using the macOS Keychain or Windows DPAPI. **Oublier
 
 ## Activity, settings and history
 
+On Windows and macOS, a companion that enables two-speaker recovery receives
+a copy of the speech text after call cleanup. The main process binds it to the
+current call. It skips copies over 32,768 UTF-16 units. If the server is down,
+the client keeps the latest failed copy in memory for one retry at the next
+eligible call. Forgetting the pairing or quitting discards it. Recovery only
+extends compatible, existing Voice history. It cannot change Brain or approve
+an action. Locking, suspending or quitting the app can stop capture before the final upload.
+
 - **Activité T3** shows threads waiting for input or approval, running threads and threads finished in the last 24 hours. Use **Actualiser** to request a fresh view.
 - **Réglages vocaux** controls the assistant name, instructions, answer length, Codex model, reasoning effort and voice. Changes apply on the next call. Use **Écouter la voix** to hear a sample before saving. An audio preview uses the ChatGPT plan and never opens the microphone.
 - **Transcription en direct** shows speech as the voice engine sends it. **Effacer de l’écran** clears this view. **Historique vocal** reads saved transcripts from this pairing and can delete them or request a private archive where the companion supports manual export. The history is tied to the pairing, so each device has its own entries.

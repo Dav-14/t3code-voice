@@ -425,6 +425,9 @@ test("engine failure and forced shutdown retain both speakers as incomplete even
     assert.equal(detail?.status, "incomplete");
     assert.equal(detail?.truncated, false);
     assert.equal(detail?.text, "Vous · Question\n\nAssistant · Réponse");
+    const snapshot = "Vous · Question\n\nAssistant · Réponse complète\n\nVous · Merci";
+    assert.equal(sessions.syncTranscript("d1", result.sessionId, snapshot), "saved");
+    assert.deepEqual(sessions.transcript("d1", result.sessionId), { ...detail, text: snapshot });
     assert.equal(registry.nextExport(), null);
     await sessions.closeAll();
   }

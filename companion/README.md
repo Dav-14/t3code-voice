@@ -115,6 +115,15 @@ Routes:
   an ISO 8601 UTC timestamp. `GET /transcripts/:id` adds `text` and `exportAvailable`
   (whether this transcript can be saved or retried manually). `DELETE /transcripts/:id` removes the entry and
   returns `204`. Unknown, expired and other devices' entries all return `404`. Responses use `no-store`.
+- When `POST /sessions` returns `transcriptSync: true`, the same device may send
+  `POST /transcripts/:id/sync` with `{"text":"Vous · Bonjour\n\nAssistant · Salut"}`
+  after closure. Only an existing two-speaker record is eligible while the server
+  policy remains enabled. The snapshot must preserve the recorded turns in order
+  and may extend the final turn. A successful update or identical retry returns
+  `204`, invalid input or text over 32,768 UTF-16 units returns `400`, missing or
+  ineligible history returns `404`, and conflicting snapshots return `409`.
+  Recovery updates only Voice history. It preserves any incomplete status,
+  never triggers actions or approvals, and never forwards device text to Brain.
 - `POST /transcripts/:id/export` with an empty body saves one closed session to the
   [private archive](#private-transcript-archive). A first save and an identical retry
   both return `204`. A body gives `400`, missing or inaccessible sessions give `404`,
@@ -132,6 +141,14 @@ Routes:
   budget, and Codex cannot be used), `502` `voice_engine_failed` (OpenAI refused or cannot
   be reached), `503` `voice_unavailable` (no OpenAI key, and Codex cannot be used)
   or `503` `repositories_unavailable` (replace or clear stale skills).
+- `GET /sessions/:id` returns the same opaque `serverInstance` as the opening
+  response and an `active` flag scoped to the paired device. It does not reset
+  the inactivity timer. During shutdown it returns `503` with `restarting`.
+  Only a changed instance identifies a restart. A missing session alone can
+  mean the user ended it. Run a single companion replica per pairing.
+  Automatic reconnects include the previous session ID in `recoverFrom` on
+  `POST /sessions`. They receive `409` if a call or preview is already open.
+  This starts a new conversation and does not restore prior permissions.
 - `POST /sessions/:id/events` tells the companion about the app's microphone. Body
   `{"type": "mute"}` or `{"type": "unmute"}`. It answers `204`, `400` `invalid_event`, or
   `404` when the device has no session with this id.
@@ -510,7 +527,10 @@ Socket calls default to `approval-required`. Only the exact server setting
 Use a provider wrapper that checks the corresponding Codex policy. Update
 both settings together when reverting. A mode mismatch prevents connection.
 Every paired caller can then run commands with the T3 process's permissions
-without routine approvals. Voice prompts cannot enforce confirmation.
+without routine approvals. In this mode the shared voice prompt also skips
+the extra spoken confirmation for explicit requests. Supervised socket calls
+still ask before changes, sends and task launches. Prompts cannot enforce
+authorization. Use secure input for secrets and never dictate them.
 MCP services still require their own authentication and may request input.
 
 Each call creates a persistent T3 thread in that project, including calls

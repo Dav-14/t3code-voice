@@ -164,3 +164,42 @@ test("desktop panels use the paired origin and a slow history request does not b
     ["/prefix/transcripts/session-1", "DELETE", "Bearer latest"],
   ]);
 });
+
+test("failed recovery retries once on the same pairing, never after forgetting", async () => {
+  let pairing = { baseUrl: origin, token: "device" };
+  const uploads = [];
+  const client = createCompanion({
+    store: {
+      current: () => pairing,
+      forget() {
+        pairing = undefined;
+      },
+    },
+    fetch: async (url, options) => {
+      if (url.pathname === "/sessions")
+        return Response.json(
+          { sessionId: "next", sdp: "v=0 answer", transcriptSync: true },
+          { status: 201 },
+        );
+      uploads.push([
+        url.pathname,
+        JSON.parse(options.body),
+        options.headers.authorization,
+      ]);
+      return new Response(null, { status: 503 });
+    },
+  });
+  const text = "Assistant · Bonjour";
+  await client.recover("before", text);
+  await client.open("v=0 offer", "UTC");
+  await client.open("v=0 offer", "UTC");
+  assert.deepEqual(
+    uploads,
+    Array(2).fill(["/transcripts/before/sync", { text }, "Bearer device"]),
+  );
+  await client.recover("discard", text);
+  await client.forget();
+  pairing = { baseUrl: origin, token: "other" };
+  await client.open("v=0 offer", "UTC");
+  assert.equal(uploads.length, 3);
+});

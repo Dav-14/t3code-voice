@@ -1,6 +1,7 @@
 // Driving adapter: the HTTP API the iPhone app calls. It serves JSON over plain HTTP on
 // loopback; the tunnel in front of it adds HTTPS.
 
+import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { type AddressInfo, isIPv6 } from "node:net";
 import type { DeviceRepositories } from "../../core/deviceRepositories.ts";
@@ -32,6 +33,7 @@ const DEFAULT_LIMITS = {
 };
 
 export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiServer> {
+  const serverInstance = randomUUID();
   const limits = options.limits ?? DEFAULT_LIMITS;
   const perIp = new RateLimiter({ ...limits.perIp, now: options.now });
   const perDevice = new RateLimiter({ ...limits.perDevice, now: options.now });
@@ -190,6 +192,26 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       if (route === "GET /transcripts") {
         return sendJson(response, 200, { transcripts: history.transcripts(deviceId) });
       }
+      const syncId = /^\/transcripts\/([A-Za-z0-9_-]{1,64})\/sync$/.exec(path)?.[1];
+      if (syncId && request.method === "POST") {
+        // Allow for JSON escaping of each UTF-16 code unit.
+        const body = await readJson(request, 6 * 32768 + 128);
+        if (typeof body?.text !== "string" || Object.keys(body).length !== 1)
+          return sendJson(response, 400, { error: "invalid_transcript" });
+        if (!(await options.repositories.forSession(deviceId))?.archiveVoice)
+          return sendJson(response, 404, { error: "not_found" });
+        switch (history.syncTranscript(deviceId, syncId, body.text)) {
+          case "invalid":
+            return sendJson(response, 400, { error: "invalid_transcript" });
+          case "missing":
+            return sendJson(response, 404, { error: "not_found" });
+          case "conflict":
+            return sendJson(response, 409, { error: "transcript_conflict" });
+          case "saved":
+            response.writeHead(204);
+            return response.end();
+        }
+      }
       const exportId = /^\/transcripts\/([A-Za-z0-9_-]{1,64})\/export$/.exec(path)?.[1];
       if (exportId && request.method === "POST") {
         if (hasBody(request)) return sendJson(response, 400, { error: "unexpected_body" });
@@ -242,6 +264,12 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       return sessionEvent(request, response, authentication.device.id, eventsOf);
     }
     const sessionId = /^\/sessions\/([A-Za-z0-9_-]{1,64})$/.exec(path)?.[1];
+    if (request.method === "GET" && sessionId !== undefined) {
+      response.setHeader("cache-control", "no-store");
+      const state = options.voiceSessions.sessionState(authentication.device.id, sessionId);
+      if (state === "restarting") return sendJson(response, 503, { error: state });
+      return sendJson(response, 200, { serverInstance, active: state === "active" });
+    }
     if (request.method === "DELETE" && sessionId !== undefined) {
       const closed = await options.voiceSessions.close(authentication.device.id, sessionId);
       if (!closed) return sendJson(response, 404, { error: "not_found" });
@@ -262,19 +290,35 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
     if (!settings) return unauthorized(response);
     const repositories = await options.repositories.forSession(deviceId);
     if (!repositories) return sendJson(response, 503, { error: "repositories_unavailable" });
+    const recovery = body?.recoverFrom !== undefined;
+    if (
+      recovery &&
+      (typeof body?.recoverFrom !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(body.recoverFrom))
+    )
+      return sendJson(response, 400, { error: "invalid_recovery" });
     const result = await options.voiceSessions.open(deviceId, {
+      ...(recovery && { recovery: true }),
       sdpOffer,
       timeZone,
       settings,
       ...repositories,
     });
     switch (result.status) {
+      case "busy":
+        return sendJson(response, 409, { error: "session_active" });
       case "opened":
         response.writeHead(201, {
           "content-type": "application/json",
           "cache-control": "no-store",
         });
-        return response.end(JSON.stringify({ sessionId: result.sessionId, sdp: result.sdpAnswer }));
+        return response.end(
+          JSON.stringify({
+            sessionId: result.sessionId,
+            sdp: result.sdpAnswer,
+            serverInstance,
+            ...(repositories.archiveVoice && { transcriptSync: true }),
+          }),
+        );
       case "unavailable":
         return sendJson(response, 503, { error: "voice_unavailable" });
       case "failed":

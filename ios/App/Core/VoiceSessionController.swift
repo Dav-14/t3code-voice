@@ -2,7 +2,7 @@ import Combine
 import Foundation
 
 /// Where a voice conversation is, from the user's point of view (spec #15, "Session state
-/// machine"). Interruption, reconnection and suspension come with #26.
+/// machine"). A replacement call goes through connecting again.
 enum SessionState: Equatable {
     case idle
     /// Face ID is on screen.
@@ -197,6 +197,7 @@ final class VoiceSessionController: ObservableObject {
     private(set) var audioLevel = 0.0
     @Published private(set) var transcript = ""
     private var remoteLevel = 0.0
+    private let transcriptRecovery = TranscriptRecovery()
     private var transcriptStreams: [VoiceCallEvent.Speaker: VoiceCallEvent.TranscriptStream] = [:]
     private var lastSpeaker: VoiceCallEvent.Speaker?
     private var recentEvents: [String] = []
@@ -214,14 +215,18 @@ final class VoiceSessionController: ObservableObject {
     private var session: OpenedSession?
     /// The AirPods went away or were muted while connecting: the session goes live muted.
     private var muteWhenLive = false
+    private var monitor: Task<Void, Never>?
+    private let wait: @MainActor (Duration) async throws -> Void
 
     init(
         client: CompanionClient,
         authenticator: Authenticator,
         makeCall: @escaping @MainActor () -> VoiceCall,
         feedback: SessionFeedback,
-        timeZone: String
+        timeZone: String,
+        wait: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
+        self.wait = wait
         self.client = client
         self.authenticator = authenticator
         self.makeCall = makeCall
@@ -234,7 +239,8 @@ final class VoiceSessionController: ObservableObject {
     func start() async {
         guard state == .idle, previewState == .idle, client.isPaired else { return }
         lastFailure = nil
-        clearTranscript()
+        resetDisplayedTranscript()
+        transcriptRecovery.reset()
         show(.authenticating)
         guard await authenticator.authenticate() else {
             show(.idle)
@@ -242,6 +248,10 @@ final class VoiceSessionController: ObservableObject {
         }
         show(.connecting)
         muteWhenLive = false
+        await connect()
+    }
+
+    private func connect(replacing previous: OpenedSession? = nil, deadline: ContinuousClock.Instant? = nil) async {
         let call = makeCall()
         self.call = call
         do {
@@ -250,19 +260,105 @@ final class VoiceSessionController: ObservableObject {
                 await self.handle(event, from: call)
             }
             guard isCurrent(call) else { return }
-            let session = try await client.openSession(offer: offer, timeZone: timeZone)
+            if let deadline, ContinuousClock().now >= deadline { throw VoiceCallError.failed }
+            let session = try await client.openSession(offer: offer, timeZone: timeZone, replacing: previous)
             guard isCurrent(call) else {
                 // Ended while the companion opened it: close it there too.
                 try? await client.closeSession(session)
                 return
             }
             self.session = session
+            if let deadline, ContinuousClock().now >= deadline { throw VoiceCallError.failed }
+            if muteWhenLive { call.setMuted(true) }
             try await call.accept(answer: session.answer)
+            if isCurrent(call), session.serverInstance != nil {
+                monitor = Task { [weak self, weak call, wait] in
+                    do { try await wait(.seconds(20)) } catch { return }
+                    guard let self, let call, self.isCurrent(call), !Task.isCancelled else { return }
+                    self.monitor = nil
+                    await self.finish(.error(.lost))
+                }
+            }
         } catch {
             // Once ended, `finish` already closed what it could.
             guard isCurrent(call) else { return }
             await finish(.error(SessionFailure(error)))
         }
+    }
+
+    /// WebRTC can survive the companion process. Verify ownership separately, even
+    /// when audio is flowing. Old servers advertise no instance and are never probed.
+    private func scheduleHeartbeat() {
+        monitor?.cancel()
+        guard let session, session.serverInstance?.isEmpty == false else { return }
+        let deadline = ContinuousClock().now + .seconds(90)
+        monitor = Task { [weak self, wait] in
+            do { try await wait(.seconds(5)) } catch { return }
+            guard let self, !Task.isCancelled, self.session == session else { return }
+            await self.checkSession(deadline: deadline)
+        }
+    }
+
+    /// Probe immediately on a transport close, which also happens during a rollout.
+    /// The only reason to reopen is a confirmed server change. Never replay a command.
+    func checkSession(ended: EndReason? = nil, deadline: ContinuousClock.Instant = ContinuousClock().now + .seconds(90)) async {
+        guard state.isLive, let session, let instance = session.serverInstance, !instance.isEmpty else {
+            if let ended { await finish(ended) }
+            return
+        }
+        if ended != nil {
+            monitor?.cancel()
+            suspendCall()
+        }
+        for attempt in 1...12 {
+            do {
+                let status = try await client.sessionStatus(session)
+                guard self.session == session, !Task.isCancelled else { return }
+                monitor = nil
+                if status.serverInstance != instance, !status.active, ContinuousClock().now < deadline {
+                    suspendCall()
+                    transcriptRecovery.interrupted(session)
+                    transcriptStreams.removeAll()
+                    recentEvents.removeAll()
+                    lastSpeaker = nil
+                    self.session = nil
+                    await connect(replacing: session, deadline: deadline)
+                } else if let ended {
+                    await finish(ended, closeActive: status.active)
+                } else if !status.active {
+                    await finish(.voice)
+                } else if !state.isLive {
+                    await finish(.error(.lost))
+                } else {
+                    scheduleHeartbeat()
+                }
+                return
+            } catch {
+                guard self.session == session, !Task.isCancelled else { return }
+                let failure = SessionFailure(error)
+                guard failure == .companionUnreachable, attempt < 12, ContinuousClock().now < deadline else {
+                    monitor = nil
+                    await finish(.error(failure))
+                    return
+                }
+                // Do not leave an orphaned microphone streaming during a prolonged outage.
+                if attempt == 3 { suspendCall() }
+                do { try await wait(.seconds(4)) } catch { return }
+                guard self.session == session, !Task.isCancelled else { return }
+            }
+        }
+    }
+
+    private func suspendCall() {
+        guard case let .live(muted) = state else { return }
+        muteWhenLive = muted
+        show(.connecting)
+        call?.hangUp()
+        call = nil
+        showSpeaker(false)
+        audioLevel = 0
+        remoteLevel = 0
+        waveform = VoiceWaveform()
     }
 
     /// The Mute/Unmute button, in the app or on the Live Activity.
@@ -300,6 +396,11 @@ final class VoiceSessionController: ObservableObject {
     }
 
     func clearTranscript() {
+        transcriptRecovery.clear()
+        resetDisplayedTranscript()
+    }
+
+    private func resetDisplayedTranscript() {
         transcript = ""
         transcriptStreams.removeAll()
         lastSpeaker = nil
@@ -319,6 +420,7 @@ final class VoiceSessionController: ObservableObject {
             recentEvents.append(key)
             if recentEvents.count > 64 { recentEvents.removeFirst() }
         }
+        if session?.transcriptSync == true { transcriptRecovery.append(delta, speaker: speaker) }
         let newTurn = startParagraph || lastSpeaker != speaker
         let separator = transcript.isEmpty ? "" : "\n\n"
         let prefix = newTurn ? "\(separator)\(speaker.rawValue) · " : ""
@@ -345,6 +447,8 @@ final class VoiceSessionController: ObservableObject {
         case .sessionStarted:
             guard state == .connecting else { return }
             show(.live(muted: false))
+            scheduleHeartbeat()
+            transcriptRecovery.retry(using: client)
             feedback.playStartSound()
             if muteWhenLive { await setMuted(true) }
         case let .audioLevels(local, remote):
@@ -357,13 +461,13 @@ final class VoiceSessionController: ObservableObject {
         case .speechBoundary:
             startParagraph = true
         case .sessionClosed:
-            await finish(.voice)
+            await checkSession(ended: .voice)
         case .routeChanged:
             // The event can arrive after a tap turned the speaker on again, so read the route
             // now. A route change only ever turns the speaker off (spec #15, "Audio").
             if !call.outputIsSpeaker { showSpeaker(false) }
         case .lost:
-            await finish(.error(.lost))
+            await checkSession(ended: .error(.lost))
         case .headsetLost:
             // Muted rather than going on with the phone's own microphone (spec #15, "Audio").
             await setMuted(true)
@@ -377,6 +481,7 @@ final class VoiceSessionController: ObservableObject {
     private func setMuted(_ muted: Bool) async {
         if state == .connecting {
             muteWhenLive = muted
+            call?.setMuted(muted)
             return
         }
         guard case let .live(current) = state, current != muted, let call else { return }
@@ -392,9 +497,11 @@ final class VoiceSessionController: ObservableObject {
 
     /// Closes the microphone at once, then the session on the companion if it has one.
     /// While the companion is still opening it, `start()` closes it when its answer arrives.
-    private func finish(_ reason: EndReason) async {
+    private func finish(_ reason: EndReason, closeActive: Bool = false) async {
         guard state == .connecting || state.isLive else { return }
         if case let .error(failure) = reason { lastFailure = failure }
+        monitor?.cancel()
+        monitor = nil
         show(.ending(reason))
         remoteLevel = 0
         audioLevel = 0
@@ -404,8 +511,10 @@ final class VoiceSessionController: ObservableObject {
         showSpeaker(false)
         let session = self.session
         self.session = nil
-        // After `session.closed` the companion has nothing left to close.
-        if let session, reason != .voice { try? await client.closeSession(session) }
+        // The peer can signal closure before the companion has finalized its history.
+        if let session { transcriptRecovery.interrupted(session) }
+        if let session, reason != .voice || closeActive { try? await client.closeSession(session) }
+        transcriptRecovery.retry(using: client)
         show(.idle)
     }
 

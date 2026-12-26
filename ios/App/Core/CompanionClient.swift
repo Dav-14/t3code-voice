@@ -101,14 +101,20 @@ struct CompanionClient {
 
     /// Starts a voice conversation: the companion sends the offer to the voice engine and
     /// gives back its answer. It can take up to about 18 seconds.
-    func openSession(offer: String, timeZone: String) async throws -> OpenedSession {
+    func openSession(offer: String, timeZone: String, replacing previous: OpenedSession? = nil) async throws -> OpenedSession {
         let connection = try storedConnection()
-        let body = try JSONEncoder().encode(["sdp": offer, "timeZone": timeZone])
+        if let previous, newestConnection(of: previous) != connection { throw CompanionError.notPaired }
+        var fields = ["sdp": offer, "timeZone": timeZone]
+        fields["recoverFrom"] = previous?.id
+        let body = try JSONEncoder().encode(fields)
         let response = try await sendWithToken(method: "POST", path: "sessions", body: body, connection: connection)
         switch response.status {
         case 201:
             let answer = try JSONDecoder().decode(SessionAnswer.self, from: response.body)
-            return OpenedSession(id: answer.sessionId, answer: answer.sdp, connection: connection)
+            return OpenedSession(
+                id: answer.sessionId, answer: answer.sdp, connection: connection,
+                serverInstance: answer.serverInstance, transcriptSync: answer.transcriptSync
+            )
         case 403:
             throw CompanionError.budgetReached
         case 502 where errorCode(response) == "voice_engine_failed":
@@ -118,6 +124,19 @@ struct CompanionClient {
         default:
             throw commonError(response)
         }
+    }
+
+    /// Only a new process identity proves a restart. Missing sessions can also be deliberate.
+    func sessionStatus(_ session: OpenedSession) async throws -> SessionStatus {
+        let connection = try storedConnection()
+        guard newestConnection(of: session) == connection else { throw CompanionError.notPaired }
+        let response = try await sendWithToken(
+            method: "GET", path: "sessions/\(session.id)", connection: connection, heartbeat: true
+        )
+        guard response.status == 200 else { throw commonError(response) }
+        let status = try JSONDecoder().decode(SessionStatus.self, from: response.body)
+        guard !status.serverInstance.isEmpty else { throw CompanionError.unexpected(status: 200) }
+        return status
     }
 
     /// Ends the conversation on the companion. A session it no longer has is already ended.
@@ -173,10 +192,15 @@ struct CompanionClient {
         method: String,
         path: String,
         body: Data? = nil,
-        connection: CompanionConnection
+        connection: CompanionConnection,
+        heartbeat: Bool = false
     ) async throws -> HTTPResponse {
         var request = URLRequest(url: connection.companionURL.appending(path: path))
         request.httpMethod = method
+        if heartbeat {
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.timeoutInterval = 5
+        }
         request.setValue("Bearer \(connection.token)", forHTTPHeaderField: "Authorization")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -228,6 +252,13 @@ private struct PairAnswer: Decodable {
 private struct SessionAnswer: Decodable {
     let sessionId: String
     let sdp: String
+    let serverInstance: String?
+    let transcriptSync: Bool?
+}
+
+struct SessionStatus: Decodable {
+    let serverInstance: String
+    let active: Bool
 }
 
 /// What the app tells the companion about its session (`POST /sessions/:id/events`).
@@ -242,6 +273,8 @@ struct OpenedSession: Equatable {
     let id: String
     let answer: String
     let connection: CompanionConnection
+    var serverInstance: String?
+    var transcriptSync: Bool?
 }
 
 /// What T3 runs now and what finished in the last 24 hours (`GET /activity`).
@@ -352,5 +385,26 @@ extension CompanionClient {
 
     private func previewError(_ response: HTTPResponse) -> CompanionError {
         response.status == 503 && errorCode(response) == "preview_unavailable" ? .voiceUnavailable : commonError(response)
+    }
+}
+
+extension CompanionClient {
+    /// False only when replaying the same snapshot at the next connection may help.
+    func syncTranscript(_ text: String, for session: OpenedSession) async -> Bool {
+        guard session.transcriptSync == true, !text.isEmpty, text.utf16.count <= 32_768,
+              let path = try? transcriptPath(session.id),
+              let stored = try? storedConnection(),
+              stored.companionURL == session.connection.companionURL,
+              stored.token == session.connection.token || stored.replacedToken == session.connection.token,
+              !Task.isCancelled else { return true }
+        do {
+            let response = try await sendWithToken(
+                method: "POST", path: path + "/sync",
+                body: JSONEncoder().encode(["text": text]), connection: stored
+            )
+            return response.status != 429 && response.status < 500
+        } catch {
+            return false
+        }
     }
 }

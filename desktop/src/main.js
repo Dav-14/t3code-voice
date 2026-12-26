@@ -212,10 +212,10 @@ async function start() {
     return call.open(sdp, timeZone);
   });
   handle("voice:mute", (muted) => call.mute(muted));
-  handle("voice:end", () => {
+  handle("voice:end", (snapshot) => {
     microphoneRequest++;
     microphoneAllowed = false;
-    return call.end();
+    return call.end(snapshot);
   });
 
   for (const [channel, operation] of Object.entries({
