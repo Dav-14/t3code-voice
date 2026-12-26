@@ -1,4 +1,5 @@
 import { createCall } from "./call.js";
+import { createPanels } from "./panels.js";
 
 const voice = window.voice;
 const pairing = document.querySelector("#pairing");
@@ -15,12 +16,69 @@ const mute = document.querySelector("#mute");
 const callState = document.querySelector("#call-state");
 let busy = false;
 
+const toolbar = document.querySelector("#toolbar");
+const compact = document.querySelector("#compact");
+const activity = document.querySelector("#activity");
+const assistant = document.querySelector("#assistant-name");
+const liveTranscript = document.querySelector("#live-transcript");
+const liveText = document.querySelector("#live-text");
+const shortcut = document.querySelector("#shortcut");
+let callStatus = "idle";
+let startRequest = 0;
+
+const panels = createPanels(voice, {
+  setName: (name) => {
+    assistant.textContent = name || "T3 Voice";
+  },
+  canPreview: () => callStatus === "idle",
+});
+
+function showTranscript(text) {
+  liveText.textContent = text;
+  liveTranscript.hidden = !text;
+  if (!text) liveTranscript.open = false;
+}
+
+document.querySelector("#clear-transcript").addEventListener("click", () => {
+  call.clearTranscript();
+  callState.focus();
+});
+
+function showCompact(enabled) {
+  document.body.classList.toggle("compact", enabled);
+  compact.setAttribute("aria-pressed", String(enabled));
+  compact.textContent = enabled ? "Agrandir" : "Mini-compagnon";
+}
+
+compact.addEventListener("click", async () => {
+  const enabled = compact.getAttribute("aria-pressed") !== "true";
+  compact.disabled = true;
+  try {
+    await voice.compact(enabled);
+    showCompact(enabled);
+  } catch (error) {
+    feedback.textContent = error.message;
+  } finally {
+    compact.disabled = false;
+    compact.focus();
+  }
+});
+
 function connected(baseUrl) {
   server.textContent = baseUrl ? new URL(baseUrl).host : "";
   server.hidden = !baseUrl;
   pairing.hidden = Boolean(baseUrl);
   conversation.hidden = !baseUrl;
   forget.hidden = !baseUrl;
+  toolbar.hidden = !baseUrl;
+  activity.hidden = !baseUrl;
+  shortcut.hidden = !baseUrl;
+  if (baseUrl) void panels.refresh();
+  else {
+    panels.clear();
+    assistant.textContent = "T3 Voice";
+    showTranscript("");
+  }
 }
 
 const states = {
@@ -38,8 +96,19 @@ const call = createCall({
     navigator.mediaDevices.getUserMedia({ audio: true, video: false }),
   createPeer: () => new RTCPeerConnection(),
   audio: new Audio(),
+  showTranscript,
+  showLevel(local = 0, remote = 0) {
+    const level = Math.min(1, Math.max(local, remote));
+    conversation.dataset.speaker =
+      remote > 0.018 && remote >= local ? "assistant" : "";
+    conversation
+      .querySelector(".orb")
+      .style.setProperty("--voice-scale", String(1 + 0.18 * Math.sqrt(level)));
+  },
   update(state, message = "") {
     const focused = document.activeElement;
+    callStatus = state;
+    panels.callChanged();
     conversation.dataset.state = state;
     callState.textContent = states[state];
     feedback.textContent = message;
@@ -67,7 +136,10 @@ const call = createCall({
 });
 callState.textContent = states.idle;
 start.addEventListener("click", () => {
-  void call.start();
+  const request = ++startRequest;
+  void panels.stopPreview().then(() => {
+    if (request === startRequest) return call.start();
+  });
 });
 end.addEventListener("click", () => {
   void call.stop();
@@ -76,6 +148,8 @@ mute.addEventListener("click", () => {
   void call.toggleMute();
 });
 voice.onStopCapture(() => {
+  startRequest++;
+  void panels.stopPreview();
   void call.stop("Conversation interrompue par le système.");
 });
 
@@ -144,7 +218,8 @@ form.addEventListener("submit", (event) => {
   void pair(() => link.value);
 });
 forget.addEventListener("click", async () => {
-  if (busy) return;
+  if (busy || !window.confirm("Oublier le jumelage sur ce poste ?")) return;
+  startRequest++;
   busy = true;
   forget.disabled = true;
   start.disabled = true;
@@ -163,7 +238,19 @@ forget.addEventListener("click", async () => {
 });
 
 try {
-  const { baseUrl, loadError } = await voice.status();
+  const {
+    baseUrl,
+    loadError,
+    shortcutAvailable,
+    compact: compactMode,
+  } = await voice.status();
+  showCompact(compactMode);
+  const keys = navigator.platform.startsWith("Mac")
+    ? "⌘ Maj Espace"
+    : "Ctrl Maj Espace";
+  shortcut.textContent = shortcutAvailable
+    ? `${keys} · Ouvrir T3 Voice`
+    : "Raccourci global indisponible";
   connected(baseUrl);
   if (loadError && !baseUrl) {
     feedback.textContent =

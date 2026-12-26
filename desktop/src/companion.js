@@ -132,6 +132,14 @@ async function readJson(response) {
 }
 
 export function createCompanion({ fetch, store, name }) {
+  let storage = Promise.resolve();
+
+  function updateStorage(change) {
+    const operation = storage.then(change);
+    storage = operation.catch(() => {});
+    return operation;
+  }
+
   async function authenticated(path, method, body) {
     const pairing = store.current();
     if (!pairing) throw new Error("Jumelle d’abord ce poste au serveur vocal.");
@@ -141,15 +149,61 @@ export function createCompanion({ fetch, store, name }) {
       body,
     });
     const replacement = response.headers.get("t3voice-token");
-    if (
-      validToken(replacement) &&
-      replacement !== pairing.token &&
-      store.current() === pairing
-    ) {
-      // The old token remains valid until its replacement is first used.
-      await store.save({ ...pairing, token: replacement }).catch(() => {});
+    if (validToken(replacement) && replacement !== pairing.token) {
+      // Only persistence queues. A slow panel request cannot hold call cleanup.
+      await updateStorage(async () => {
+        if (store.current() === pairing)
+          await store.save({ ...pairing, token: replacement });
+      }).catch(() => {});
     }
     return response;
+  }
+
+  async function json(path) {
+    const response = await authenticated(path, "GET");
+    if (path === "activity" && response.status === 503)
+      throw new Error(
+        "Activité indisponible. Le compagnon se reconnecte peut-être à T3.",
+      );
+    if (response.status !== 200) throw responseError(response);
+    return readJson(response);
+  }
+
+  async function write(path, method, body) {
+    const response = await authenticated(path, method, body);
+    if (method === "DELETE" && response.status === 404) return;
+    if (response.status !== 204) throw responseError(response);
+  }
+
+  function transcriptPath(id) {
+    if (typeof id !== "string" || !SESSION_PATH.test(id))
+      throw new Error("Identifiant de transcription invalide.");
+    return `transcripts/${id}`;
+  }
+
+  async function open(path, sdp, options) {
+    if (
+      typeof sdp !== "string" ||
+      !sdp.startsWith("v=0") ||
+      Buffer.byteLength(sdp) > MAX_SDP_BYTES
+    )
+      throw new Error("Impossible de préparer l’offre audio.");
+    const response = await authenticated(path, "POST", { sdp, ...options });
+    if (response.status !== 201) throw responseError(response);
+    const answer = await readJson(response);
+    if (
+      typeof answer?.sessionId !== "string" ||
+      !SESSION_PATH.test(answer.sessionId)
+    ) {
+      throw new Error(
+        "Le serveur a envoyé un identifiant de session invalide.",
+      );
+    }
+    if (typeof answer.sdp !== "string" || !answer.sdp.startsWith("v=0")) {
+      await write(`${path}/${answer.sessionId}`, "DELETE").catch(() => {});
+      throw new Error("Le serveur a envoyé une réponse audio invalide.");
+    }
+    return { id: answer.sessionId, sdp: answer.sdp };
   }
 
   return {
@@ -167,33 +221,62 @@ export function createCompanion({ fetch, store, name }) {
       return baseUrl;
     },
 
-    async open(sdp, timeZone) {
+    forget: () => updateStorage(() => store.forget()),
+    activity: () => json("activity"),
+    settings: () => json("voice-settings"),
+    saveSettings(settings) {
+      const {
+        verbosity,
+        instructions,
+        assistantName,
+        codexVoice,
+        codexModel,
+        codexReasoningEffort,
+      } = settings ?? {};
       if (
-        typeof sdp !== "string" ||
-        !sdp.startsWith("v=0") ||
-        Buffer.byteLength(sdp) > MAX_SDP_BYTES ||
-        typeof timeZone !== "string" ||
-        timeZone.length > 128
+        ![
+          verbosity,
+          instructions,
+          assistantName,
+          codexVoice,
+          codexModel,
+          codexReasoningEffort,
+        ].every((field) => typeof field === "string" && field.length <= 1200)
       ) {
-        throw new Error("Impossible de préparer l’offre audio.");
+        throw new Error("Réglages vocaux invalides.");
       }
-      const response = await authenticated("sessions", "POST", {
-        sdp,
-        timeZone,
+      return write("voice-settings", "PUT", {
+        verbosity,
+        instructions,
+        assistantName,
+        codexVoice,
+        codexModel,
+        codexReasoningEffort,
       });
-      if (response.status !== 201) throw responseError(response);
-      const answer = await readJson(response);
-      if (!SESSION_PATH.test(answer?.sessionId ?? "")) {
-        throw new Error(
-          "Le serveur a envoyé un identifiant de session invalide.",
-        );
-      }
-      if (typeof answer.sdp !== "string" || !answer.sdp.startsWith("v=0")) {
-        await this.close(answer.sessionId).catch(() => {});
-        throw new Error("Le serveur a envoyé une réponse audio invalide.");
-      }
-      return { id: answer.sessionId, sdp: answer.sdp };
     },
+    history: () => json("transcripts"),
+    async transcript(id) {
+      const transcript = await json(transcriptPath(id));
+      if (transcript?.id !== id || typeof transcript.text !== "string")
+        throw new Error("Transcription illisible.");
+      return transcript;
+    },
+    deleteTranscript: (id) => write(transcriptPath(id), "DELETE"),
+    exportTranscript: (id) => write(`${transcriptPath(id)}/export`, "POST"),
+
+    async open(sdp, timeZone) {
+      if (typeof timeZone !== "string" || timeZone.length > 128)
+        throw new Error("Fuseau horaire invalide.");
+      return open("sessions", sdp, { timeZone });
+    },
+
+    async openPreview(sdp, voice) {
+      if (typeof voice !== "string" || voice.length > 120)
+        throw new Error("Voix invalide.");
+      return open("voice-preview", sdp, { voice });
+    },
+    playPreview: (id) => write(`voice-preview/${id}/play`, "POST"),
+    closePreview: (id) => write(`voice-preview/${id}`, "DELETE"),
 
     async mute(id, muted) {
       const response = await authenticated(`sessions/${id}/events`, "POST", {

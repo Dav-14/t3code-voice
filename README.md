@@ -41,7 +41,7 @@ makes a taller bar. The bars do not represent pitch or frequency bands.
 | Component | What it handles | Where to configure it |
 | --- | --- | --- |
 | [iPhone app](ios/README.md) | QR pairing, call controls, live audio levels, voice previews, task list and history | **Réglages vocaux** for the assistant’s name, voice, response style and delegation preferences |
-| [Desktop app](desktop/README.md) | QR pairing and live voice conversations on Windows and macOS | Uses the same voice companion as the iPhone app |
+| [Desktop app](desktop/README.md) | Voice calls, activity, settings, history and a floating companion on Windows and macOS | Uses the same voice companion as the iPhone app |
 | [Voice sidecar](companion/README.md#sidecar-mode) | Pairing, WebRTC setup, task updates and per-device history | Voice server for login, retention and archive routing |
 | [T3 Code](https://github.com/pingdotgg/t3code) | Projects, threads, provider defaults, worktrees and the enabled skill catalogue | T3 Code project and thread settings |
 | Target agent | Executes tasks under its own instructions, skills, hooks, MCP connections and permissions | Agent environment and project instructions |

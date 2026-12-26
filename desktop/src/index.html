@@ -11,8 +11,13 @@
 <body>
   <main>
     <header>
-      <h1><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>T3 Voice</h1>
+      <h1><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span id="assistant-name">T3 Voice</span></h1>
       <p class="server" id="server" hidden></p>
+      <nav id="toolbar" aria-label="Compagnon" hidden>
+        <button id="compact" class="quiet" type="button" aria-pressed="false">Mini-compagnon</button>
+        <button id="open-history" class="quiet" type="button">Historique vocal</button>
+        <button id="open-settings" class="quiet" type="button">Réglages vocaux</button>
+      </nav>
     </header>
 
     <section id="pairing" class="panel setup" hidden aria-labelledby="pair-title">
@@ -48,10 +53,70 @@
         <button id="end" class="end" type="button" hidden>Terminer</button>
       </div>
     </section>
+    <details id="live-transcript" class="panel content" hidden>
+      <summary>Transcription en direct</summary>
+      <pre id="live-text"></pre>
+      <button id="clear-transcript" class="quiet" type="button">Effacer de l’écran</button>
+    </details>
+    <section id="activity" class="content" aria-labelledby="activity-title" hidden>
+      <div class="section-heading">
+        <h2 id="activity-title">Activité T3</h2>
+        <button id="refresh-activity" class="quiet" type="button">Actualiser</button>
+      </div>
+      <p id="activity-status" role="status"></p>
+      <div id="activity-lists"></div>
+    </section>
     <footer>
       <p id="feedback" role="status" aria-live="polite"></p>
+      <small id="shortcut" hidden></small>
       <button id="forget" class="quiet" type="button" hidden>Oublier le jumelage</button>
     </footer>
   </main>
+
+  <dialog id="history-dialog" aria-labelledby="history-title">
+    <div class="section-heading">
+      <h2 id="history-title">Historique vocal</h2>
+      <form method="dialog"><button class="quiet" type="submit">Fermer</button></form>
+    </div>
+    <p id="history-status" role="status"></p>
+    <button id="history-list-button" class="quiet" type="button" hidden>Retour à l’historique</button>
+    <ul id="history-list" class="rows"></ul>
+    <div id="history-detail" hidden>
+      <pre id="history-text"></pre>
+      <div class="form-actions">
+        <button id="export-transcript" class="secondary" type="button" hidden>Archiver pour le Brain</button>
+        <button id="delete-transcript" class="end" type="button">Supprimer</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <div class="section-heading">
+      <h2 id="settings-title">Réglages vocaux</h2>
+      <form method="dialog"><button class="quiet" type="submit">Fermer</button></form>
+    </div>
+    <p id="settings-status" role="status"></p>
+    <form id="settings-form" hidden>
+      <fieldset>
+        <label>Nom du compagnon <input name="assistantName" maxlength="32"></label>
+        <label>Longueur des réponses
+          <select name="verbosity">
+            <option value="minimal">Minimale</option>
+            <option value="concise">Concise</option>
+            <option value="detailed">Détaillée</option>
+          </select>
+        </label>
+        <label>Instructions <textarea name="instructions" rows="3" maxlength="1200"></textarea></label>
+        <label>Modèle Codex <select name="codexModel"></select></label>
+        <label>Effort de raisonnement <select name="codexReasoningEffort"></select></label>
+        <label>Voix <select name="codexVoice"></select></label>
+        <div class="form-actions">
+          <button id="preview-voice" class="secondary" type="button">Écouter la voix</button>
+          <button id="reset-settings" class="quiet" type="button">Valeurs par défaut</button>
+          <button type="submit">Enregistrer</button>
+        </div>
+      </fieldset>
+    </form>
+  </dialog>
 </body>
 </html>

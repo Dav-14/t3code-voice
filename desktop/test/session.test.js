@@ -49,3 +49,25 @@ test("delivers mute events in order and before DELETE", async () => {
     ["active", "close"],
   ]);
 });
+
+test("ending a preview waits for playback dispatch before deleting the preview", async () => {
+  const playback = Promise.withResolvers();
+  const closed = [];
+  const preview = createSession({
+    open: async () => ({ id: "preview", sdp: "answer" }),
+    play: (id) => {
+      assert.equal(id, "preview");
+      return playback.promise;
+    },
+    close: async (id) => closed.push(id),
+  });
+  await preview.open("offer", "voice");
+  const started = preview.play();
+  const stopped = preview.end();
+  assert.equal(preview.active(), true);
+  assert.deepEqual(closed, []);
+  playback.resolve();
+  await Promise.all([started, stopped]);
+  assert.equal(preview.active(), false);
+  assert.deepEqual(closed, ["preview"]);
+});

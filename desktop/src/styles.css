@@ -240,7 +240,7 @@ form label {
 
 .voice-stage {
   display: grid;
-  min-height: clamp(12rem, 48vh, 18rem);
+  min-height: clamp(11rem, 32vh, 17rem);
   place-items: center;
   overflow: clip;
   background:
@@ -252,7 +252,9 @@ form label {
   position: relative;
   display: grid;
   place-items: center;
-  width: min(45vw, clamp(8rem, 33vh, 12.5rem));
+  width: min(45vw, clamp(7rem, 25vh, 12rem));
+  transform: scale(var(--voice-scale, 1));
+  transition: transform 110ms ease-out;
   aspect-ratio: 1;
   isolation: isolate;
   border: 1px solid #919ffa88;
@@ -417,5 +419,194 @@ button.quiet:hover {
   :focus-visible,
   .file:focus-within {
     outline-color: Highlight;
+  }
+}
+
+:root:has(#conversation:not([hidden])) {
+  color-scheme: dark;
+  --canvas: #090b17;
+  --surface: #15182d;
+  --ink: #f2f0ff;
+  --muted: #bbbcd5;
+  --line: #373953;
+  --accent: #b8b8ff;
+  --accent-hover: #d3cbff;
+  --on-accent: #1d1941;
+  --soft: #282945;
+  --danger: #ffc0ca;
+  --danger-bg: #492939;
+  background: linear-gradient(#13142e, var(--canvas)) fixed;
+}
+
+#toolbar:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.45rem;
+  inline-size: 100%;
+}
+
+.conversation[data-speaker="assistant"] .orb {
+  border-color: #dac2ff;
+  color: #e8d8ff;
+  box-shadow:
+    inset 0 0 25px #21153899,
+    0 0 48px #aa76ea63;
+  filter: none;
+}
+
+.content {
+  margin-block: 0.9rem;
+  padding: 0.85rem 1rem;
+}
+.section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+}
+.section-heading h2 {
+  font-size: 1.2rem;
+}
+.section-heading form {
+  margin: 0;
+}
+h3 {
+  font-size: 0.95rem;
+  margin: 1rem 0 0.5rem;
+}
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-radius: 0.9rem;
+  background: var(--surface);
+}
+.rows li {
+  padding: 0.7rem 0.85rem;
+  overflow-wrap: anywhere;
+}
+.rows li + li {
+  border-top: 1px solid var(--line);
+}
+.rows span,
+#shortcut:not([hidden]) {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+#activity-status:empty,
+#feedback:empty,
+#history-status:empty {
+  display: none;
+}
+dialog {
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  margin: auto;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--surface);
+  color: var(--ink);
+  overflow: auto;
+}
+dialog::backdrop {
+  background: #070712b8;
+}
+fieldset {
+  display: grid;
+  gap: 0.8rem;
+  min-inline-size: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+fieldset label {
+  margin: 0;
+}
+#settings-form :is(input, textarea, select) {
+  display: block;
+  width: 100%;
+  margin-top: 0.3rem;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  background: var(--canvas);
+  color: var(--ink);
+  font: inherit;
+}
+fieldset textarea {
+  resize: vertical;
+}
+pre {
+  max-height: 45vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: 1.45;
+}
+
+.compact main {
+  padding: 0.55rem;
+}
+.compact header {
+  margin-bottom: 0.35rem;
+  gap: 0.25rem;
+}
+.compact #toolbar:not([hidden]) {
+  width: auto;
+}
+.compact #server,
+.compact #open-history,
+.compact #open-settings,
+.compact #live-transcript,
+.compact #activity,
+.compact #shortcut:not([hidden]),
+.compact #forget {
+  display: none;
+}
+.compact .brand-mark {
+  display: none;
+}
+.compact h1 {
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+  max-width: 62%;
+}
+.compact .voice-stage {
+  min-height: 5.3rem;
+}
+.compact .conversation[data-state] .orb {
+  width: 3.65rem;
+}
+.compact .wave {
+  transform: scale(0.37);
+}
+.compact .conversation {
+  padding-bottom: 0.5rem;
+}
+.compact .call-state {
+  margin: 0.35rem 0.3rem;
+  font-size: 0.95rem;
+}
+.compact .call-actions {
+  min-height: 2rem;
+  gap: 0.35rem;
+}
+.compact button {
+  min-height: 2rem;
+  padding: 0.3rem 0.55rem;
+  font-size: 0.82rem;
+}
+.compact footer {
+  margin-top: 0.35rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orb {
+    transform: none;
+    transition: none;
   }
 }

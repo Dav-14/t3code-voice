@@ -3,6 +3,16 @@ export function createSession(companion) {
   let call;
 
   return {
+    active: () => Boolean(call),
+
+    async play() {
+      const current = call;
+      if (!current?.id || current.closing) return;
+      const result = current.operations.then(() => companion.play(current.id));
+      current.operations = result.catch(() => {});
+      await result;
+    },
+
     async open(sdp, timeZone) {
       if (call) throw new Error("Une conversation est déjà en cours.");
       const current = {

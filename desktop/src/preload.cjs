@@ -14,6 +14,17 @@ contextBridge.exposeInMainWorld("voice", {
   open: (sdp, timeZone) => invoke("voice:open", sdp, timeZone),
   mute: (muted) => invoke("voice:mute", muted),
   end: () => invoke("voice:end"),
+  activity: () => invoke("voice:activity"),
+  settings: () => invoke("voice:settings"),
+  saveSettings: (settings) => invoke("voice:save-settings", settings),
+  history: () => invoke("voice:history"),
+  transcript: (id) => invoke("voice:transcript", id),
+  deleteTranscript: (id) => invoke("voice:delete-transcript", id),
+  exportTranscript: (id) => invoke("voice:export-transcript", id),
+  previewOpen: (sdp, name) => invoke("voice:preview-open", sdp, name),
+  previewPlay: () => invoke("voice:preview-play"),
+  previewEnd: () => invoke("voice:preview-end"),
+  compact: (enabled) => invoke("voice:compact", enabled),
   onStopCapture: (listener) =>
     ipcRenderer.on("voice:stop-capture", () => listener()),
 });

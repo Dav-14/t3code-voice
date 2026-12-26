@@ -105,3 +105,62 @@ test("uses the current server's routes and rotates the token before mute and clo
   });
   assert.deepEqual(JSON.parse(requests[2].body), { type: "mute" });
 });
+
+test("desktop panels use the paired origin and a slow history request does not block call cleanup", async () => {
+  const baseUrl = `${origin}/prefix`;
+  let pairing = { baseUrl, token: "old" };
+  const historyResponse = Promise.withResolvers();
+  const requests = [];
+  const companion = createCompanion({
+    store: {
+      current: () => pairing,
+      save: async (value) => {
+        pairing = value;
+      },
+    },
+    fetch: async (url, options) => {
+      requests.push([
+        url.pathname,
+        options.method,
+        options.headers.authorization,
+      ]);
+      if (url.pathname.endsWith("/activity")) {
+        return Response.json(
+          { running: [], finished: [] },
+          {
+            headers: { "t3voice-token": "new" },
+          },
+        );
+      }
+      if (options.method === "GET") return historyResponse.promise;
+      return new Response(null, {
+        status: options.method === "DELETE" ? 404 : 204,
+      });
+    },
+  });
+  await companion.activity();
+  const history = companion.history();
+  await companion.close("call");
+  historyResponse.resolve(
+    Response.json(
+      { transcripts: [] },
+      {
+        headers: { "t3voice-token": "latest" },
+      },
+    ),
+  );
+  await history;
+  await companion.exportTranscript("session-1");
+  await companion.deleteTranscript("session-1");
+  assert.throws(
+    () => companion.exportTranscript("../voice-settings"),
+    /invalide/,
+  );
+  assert.deepEqual(requests, [
+    ["/prefix/activity", "GET", "Bearer old"],
+    ["/prefix/transcripts", "GET", "Bearer new"],
+    ["/prefix/sessions/call", "DELETE", "Bearer new"],
+    ["/prefix/transcripts/session-1/export", "POST", "Bearer latest"],
+    ["/prefix/transcripts/session-1", "DELETE", "Bearer latest"],
+  ]);
+});

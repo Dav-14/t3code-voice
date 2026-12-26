@@ -1,4 +1,6 @@
-function waitForIce(peer, signal) {
+import { createTranscript } from "./transcript.js";
+
+export function waitForIce(peer, signal) {
   if (peer.iceGatheringState === "complete") return Promise.resolve();
   return new Promise((resolve) => {
     const timeout = setTimeout(finish, 2500);
@@ -23,6 +25,8 @@ export function createCall({
   createPeer,
   audio,
   update,
+  showTranscript = () => {},
+  showLevel = () => {},
   startupTimeout = 35_000,
 }) {
   let active;
@@ -37,6 +41,8 @@ export function createCall({
     active = undefined;
     current.abort.abort();
     clearTimeout(current.timeout);
+    clearInterval(current.meter);
+    showLevel();
     for (const track of current.stream?.getTracks() ?? []) track.stop();
     current.peer?.close();
     audio.srcObject = null;
@@ -66,12 +72,14 @@ export function createCall({
         live: false,
         muted: false,
         mutePending: false,
+        transcript: createTranscript(),
       };
       active = call;
       const isCurrent = () => active === call;
       call.timeout = setTimeout(() => {
         if (isCurrent()) void stop("Le moteur vocal n’a pas répondu à temps.");
       }, startupTimeout);
+      showTranscript("");
       update("connecting");
 
       try {
@@ -117,7 +125,34 @@ export function createCall({
             call.live = true;
             track.enabled = true;
             update("live");
+            let measuring = false;
+            call.meter = setInterval(async () => {
+              if (measuring) return;
+              measuring = true;
+              try {
+                const stats = await peer.getStats();
+                if (!isCurrent()) return;
+                let local = 0;
+                let remote = 0;
+                for (const report of stats.values()) {
+                  if (
+                    report.kind !== "audio" ||
+                    !Number.isFinite(report.audioLevel)
+                  )
+                    continue;
+                  if (report.type === "media-source") local = report.audioLevel;
+                  if (report.type === "inbound-rtp") remote = report.audioLevel;
+                }
+                showLevel(track.enabled ? local : 0, remote);
+              } catch {
+                if (isCurrent()) showLevel();
+              } finally {
+                measuring = false;
+              }
+            }, 120);
           }
+          const words = call.transcript(event);
+          if (words) showTranscript(words);
           if (event?.type === "session.closed")
             void stop("Conversation terminée.");
         });
@@ -184,6 +219,11 @@ export function createCall({
             "Impossible de synchroniser le microphone avec le serveur.",
           );
       }
+    },
+
+    clearTranscript() {
+      if (active) active.transcript = createTranscript();
+      showTranscript("");
     },
 
     stop,
