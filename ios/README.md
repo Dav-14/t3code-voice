@@ -71,8 +71,9 @@ Clearing this view removes the local copy. The next session also clears it.
 After the session ends, use **⋯ → Historique vocal** to open or delete a server transcript.
 For devices enrolled in two-speaker archival, new history entries label your words
 as **Vous** and replies as **Assistant**. Other entries contain replies only.
-History excludes audio recordings. Text can be missing if the engine does not send
-it, or if the companion stops before closing the session. A partial entry is marked.
+History excludes audio recordings. **Incomplet** marks interrupted two-speaker
+calls, including recovered checkpoints. Text the engine never sent or the
+server had no time to save may be missing. The length limit is marked separately.
 The companion keeps up to 100 entries per pairing for 30 days. Delete sensitive entries
 before forgetting the companion. A new pairing cannot access the previous history.
 

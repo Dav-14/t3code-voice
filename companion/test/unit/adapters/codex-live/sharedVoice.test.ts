@@ -239,3 +239,17 @@ test("an unexpected drop after SDP reports exactly one failure", async (t) => {
   assert.deepEqual(seen, [{ type: "closed", reason: "failed" }]);
   assert.equal(clock.pendingTimers(), 0);
 });
+
+test("forced shutdown flags the call as incomplete on the archive socket", async (t) => {
+  let peer!: Awaited<ReturnType<typeof connect>>;
+  const connection = fixture(t, async (path) => {
+    peer = await connect(t, path);
+    peer.socket.once("data", () => peer.socket.write('{"type":"sdp","sdp":"v=0 answer"}\n'));
+  });
+  const session = await connection.open();
+  assert.equal((await peer.read()).type, "start");
+  const closed = session.close(true);
+  assert.deepEqual(await peer.read(), { type: "stop", incomplete: true });
+  peer.socket.end('{"type":"closed","reason":"closed"}\n');
+  await closed;
+});

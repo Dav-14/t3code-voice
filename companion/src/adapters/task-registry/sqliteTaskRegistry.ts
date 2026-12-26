@@ -76,6 +76,18 @@ const MIGRATIONS = [
    ALTER TABLE assistant_transcripts ADD COLUMN export_attempts INTEGER NOT NULL DEFAULT 0;
    CREATE INDEX exports_due ON assistant_transcripts(export_due) WHERE export_due IS NOT NULL`,
   "ALTER TABLE assistant_transcripts ADD COLUMN both_speakers INTEGER NOT NULL DEFAULT 0",
+  `ALTER TABLE assistant_transcripts ADD COLUMN incomplete INTEGER NOT NULL DEFAULT 0;
+   CREATE TABLE transcript_checkpoints (
+     id TEXT PRIMARY KEY,
+     device_id TEXT NOT NULL,
+     started_at TEXT NOT NULL,
+     truncated INTEGER NOT NULL,
+     text TEXT NOT NULL
+   );
+   CREATE TRIGGER clear_transcript_checkpoint AFTER INSERT ON assistant_transcripts
+   BEGIN
+     DELETE FROM transcript_checkpoints WHERE id = NEW.id AND device_id = NEW.device_id;
+   END`,
 ];
 
 interface Row {
@@ -220,11 +232,39 @@ export class SqliteTaskRegistry implements TaskRegistry {
     }));
   }
 
+  checkpointTranscript(deviceId: string, transcript: AssistantTranscript) {
+    if (!transcript.bothSpeakers) throw new Error("Only two-speaker history can be checkpointed");
+    this.db
+      .prepare(`INSERT INTO transcript_checkpoints (device_id, id, started_at, truncated, text)
+      SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM assistant_transcripts WHERE id = ?)
+      ON CONFLICT(id) DO UPDATE SET text = excluded.text, truncated = excluded.truncated
+      WHERE device_id = excluded.device_id AND started_at = excluded.started_at`)
+      .run(
+        deviceId,
+        transcript.id,
+        transcript.startedAt,
+        Number(transcript.truncated),
+        transcript.text,
+        transcript.id,
+      );
+  }
+
+  recoverTranscripts() {
+    this.transaction(() => {
+      this.db.exec(`INSERT INTO assistant_transcripts (device_id, id, started_at, truncated, text, both_speakers, incomplete)
+        SELECT device_id, id, started_at, truncated, text, 1, 1 FROM transcript_checkpoints
+        WHERE true ORDER BY started_at, rowid ON CONFLICT(id) DO NOTHING;
+        DELETE FROM transcript_checkpoints`);
+    });
+  }
+
   saveTranscript(deviceId: string, transcript: AssistantTranscript, target?: ExportTarget) {
+    if (transcript.status === "incomplete" && target)
+      throw new Error("Cannot export incomplete history");
     if (transcript.bothSpeakers && target) throw new Error("Cannot export two-speaker history");
     this.db
-      .prepare(`INSERT INTO assistant_transcripts (device_id, id, started_at, truncated, text, both_speakers, export_name, export_key, export_due)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`)
+      .prepare(`INSERT INTO assistant_transcripts (device_id, id, started_at, truncated, text, both_speakers, incomplete, export_name, export_key, export_due)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`)
       .run(
         deviceId,
         transcript.id,
@@ -232,6 +272,7 @@ export class SqliteTaskRegistry implements TaskRegistry {
         Number(transcript.truncated),
         transcript.text,
         Number(!!transcript.bothSpeakers),
+        Number(transcript.status === "incomplete"),
         target?.name ?? null,
         target?.key ?? null,
         target ? 0 : null,
@@ -272,19 +313,20 @@ export class SqliteTaskRegistry implements TaskRegistry {
 
   transcripts(deviceId: string) {
     const rows = this.db
-      .prepare(`SELECT id, started_at AS startedAt, truncated FROM assistant_transcripts
+      .prepare(`SELECT id, started_at AS startedAt, truncated, incomplete FROM assistant_transcripts
       WHERE device_id = ? ORDER BY started_at DESC, rowid DESC`)
       .all(deviceId);
     return rows.map((row) => ({
       id: String(row.id),
       startedAt: String(row.startedAt),
       truncated: Boolean(row.truncated),
+      ...(Boolean(row.incomplete) && { status: "incomplete" as const }),
     }));
   }
 
   transcript(deviceId: string, id: string) {
     const row = this.db
-      .prepare(`SELECT started_at, truncated, text, both_speakers FROM assistant_transcripts
+      .prepare(`SELECT started_at, truncated, text, both_speakers, incomplete FROM assistant_transcripts
       WHERE device_id = ? AND id = ?`)
       .get(deviceId, id);
     return row === undefined
@@ -293,21 +335,42 @@ export class SqliteTaskRegistry implements TaskRegistry {
           id,
           startedAt: String(row.started_at),
           truncated: Boolean(row.truncated),
+          ...(Boolean(row.incomplete) && { status: "incomplete" as const }),
           text: String(row.text),
           ...(Boolean(row.both_speakers) && { bothSpeakers: true as const }),
         };
   }
 
   deleteTranscript(deviceId: string, id: string) {
-    return (
+    return this.transaction(() => {
       this.db
-        .prepare("DELETE FROM assistant_transcripts WHERE device_id = ? AND id = ?")
-        .run(deviceId, id).changes > 0
-    );
+        .prepare("DELETE FROM transcript_checkpoints WHERE device_id = ? AND id = ?")
+        .run(deviceId, id);
+      return (
+        this.db
+          .prepare("DELETE FROM assistant_transcripts WHERE device_id = ? AND id = ?")
+          .run(deviceId, id).changes > 0
+      );
+    });
   }
 
   purgeTranscripts(cutoff: string) {
-    this.db.prepare("DELETE FROM assistant_transcripts WHERE started_at <= ?").run(cutoff);
+    this.transaction(() => {
+      this.db.prepare("DELETE FROM transcript_checkpoints WHERE started_at <= ?").run(cutoff);
+      this.db.prepare("DELETE FROM assistant_transcripts WHERE started_at <= ?").run(cutoff);
+    });
+  }
+
+  private transaction<T>(operation: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = operation();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   close(): void {

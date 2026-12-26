@@ -52,7 +52,7 @@ export interface VoiceSession {
   /** Sends the result of a tool call back to the model. `result` must be JSON-serializable. */
   resolveToolCall(callId: string, result: unknown): void;
   /** Ends the session at the engine, which stops billing it. */
-  close(): Promise<void>;
+  close(incomplete?: boolean): Promise<void>;
 }
 
 /**

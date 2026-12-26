@@ -5,6 +5,9 @@ struct TranscriptEntry: Decodable, Identifiable {
     let id: String
     let startedAt: String
     let truncated: Bool
+    let status: String?
+
+    var incomplete: Bool { status == "incomplete" }
 
     var date: Date? {
         try? Date(startedAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))

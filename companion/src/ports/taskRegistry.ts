@@ -41,6 +41,8 @@ export interface UsageRecord {
 }
 
 export interface TranscriptSummary {
+  /** Absent for normal completions, independent of the text length limit. */
+  status?: "incomplete";
   id: string;
   startedAt: string;
   truncated: boolean;
@@ -65,6 +67,10 @@ export interface ExportJob {
 }
 
 export interface TaskRegistry {
+  /** Keep a private two-speaker snapshot invisible to history and exports during a call. */
+  checkpointTranscript(deviceId: string, transcript: AssistantTranscript): void;
+  /** At startup, move abandoned snapshots to local history as incomplete calls. */
+  recoverTranscripts(): void;
   /** Speech from the last 100 closed sessions per paired device. */
   saveTranscript(deviceId: string, transcript: AssistantTranscript, target?: ExportTarget): void;
   nextExport(): ExportJob | null;

@@ -92,7 +92,8 @@ describe("SQLite task registry", () => {
     SqliteTaskRegistry.open(path).close();
     // The schema as it was then: version 3, with a "long" column and no "billing" column.
     const db = new DatabaseSync(path);
-    db.exec(`DROP TABLE assistant_transcripts;
+    db.exec(`DROP TABLE transcript_checkpoints;
+      DROP TABLE assistant_transcripts;
       ALTER TABLE usage_records DROP COLUMN billing;
       DROP TABLE task_summaries;
       CREATE TABLE task_summaries (
@@ -185,7 +186,8 @@ describe("SQLite task registry", () => {
     SqliteTaskRegistry.open(path).close();
     // As the registry of #39 left it: four migrations, no "billing" column.
     const db = new DatabaseSync(path);
-    db.exec(`DROP TABLE assistant_transcripts;
+    db.exec(`DROP TABLE transcript_checkpoints;
+      DROP TABLE assistant_transcripts;
       ALTER TABLE usage_records DROP COLUMN billing;
       INSERT INTO usage_records (session_id, engine, day, started_at, minutes, estimated_cost_usd)
       VALUES ('s0', 'gpt-live-1', '2026-10-25', '2026-10-25T10:00:00.000Z', 2, 0.1);
@@ -204,7 +206,8 @@ describe("SQLite task registry", () => {
     old.close();
     // As the registry of #22 left it: two migrations, and summaries with a "long" column.
     const db = new DatabaseSync(path);
-    db.exec(`DROP TABLE assistant_transcripts;
+    db.exec(`DROP TABLE transcript_checkpoints;
+      DROP TABLE assistant_transcripts;
       DROP TABLE usage_records;
       ALTER TABLE task_summaries ADD COLUMN long TEXT NOT NULL DEFAULT '';
       PRAGMA user_version = 2;`);
@@ -302,4 +305,133 @@ test("the transcript and its destination survive restart together, without backf
   final.purgeTranscripts(item.startedAt);
   assert.equal(final.nextExport(), null);
   final.close();
+});
+
+describe("Two-speaker call checkpoints", () => {
+  const snapshot = {
+    id: "call",
+    startedAt: "2026-10-25T10:00:00.000Z",
+    truncated: false,
+    bothSpeakers: true as const,
+    text: "Vous · Bonjour",
+  };
+
+  test("only the latest private snapshot becomes incomplete history at startup", async () => {
+    const path = join(await privateDir(), "tasks.sqlite");
+    const first = SqliteTaskRegistry.open(path);
+    assert.throws(() =>
+      first.checkpointTranscript("phone", { ...snapshot, bothSpeakers: undefined }),
+    );
+    first.checkpointTranscript("phone", snapshot);
+    const latest = { ...snapshot, text: "Vous · Bonjour\nAssistant · Salut" };
+    first.checkpointTranscript("phone", latest);
+    first.checkpointTranscript("other", { ...snapshot, text: "Unrelated" });
+    first.checkpointTranscript("other", { ...snapshot, id: "second", truncated: true });
+    assert.deepEqual(first.transcripts("phone"), []);
+    assert.equal(first.transcript("phone", snapshot.id), null);
+    assert.equal(first.nextExport(), null);
+    first.close();
+
+    const registry = SqliteTaskRegistry.open(path);
+    assert.deepEqual(registry.transcripts("phone"), []);
+    registry.recoverTranscripts();
+    registry.recoverTranscripts();
+    assert.deepEqual(registry.transcripts("phone"), [
+      { id: snapshot.id, startedAt: snapshot.startedAt, truncated: false, status: "incomplete" },
+    ]);
+    assert.deepEqual(registry.transcript("phone", snapshot.id), {
+      ...latest,
+      status: "incomplete",
+    });
+    assert.equal(registry.transcript("other", snapshot.id), null);
+    assert.deepEqual(registry.transcript("other", "second"), {
+      ...snapshot,
+      id: "second",
+      truncated: true,
+      status: "incomplete",
+    });
+    assert.equal(registry.nextExport(), null);
+    assert.equal(registry.exportTarget("phone", snapshot.id), null);
+    registry.close();
+  });
+
+  test("final save clears its snapshot atomically and late snapshots cannot replace it", async () => {
+    const path = join(await privateDir(), "tasks.sqlite");
+    const registry = SqliteTaskRegistry.open(path);
+    registry.checkpointTranscript("phone", snapshot);
+    const final = { ...snapshot, text: "Final" };
+    registry.saveTranscript("phone", final);
+    registry.checkpointTranscript("phone", snapshot);
+    const db = new DatabaseSync(path);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM transcript_checkpoints").get()?.n, 0);
+    db.close();
+    registry.recoverTranscripts();
+    assert.deepEqual(registry.transcript("phone", snapshot.id), final);
+    const failed = { ...snapshot, id: "failed", status: "incomplete" as const };
+    registry.checkpointTranscript("phone", failed);
+    assert.throws(() => registry.saveTranscript("phone", failed, { name: "brain", key: "test" }));
+    registry.saveTranscript("phone", failed);
+    registry.recoverTranscripts();
+    assert.deepEqual(registry.transcript("phone", failed.id), failed);
+    assert.equal(registry.transcripts("phone")[0]?.status, "incomplete");
+    assert.equal(registry.nextExport(), null);
+    registry.close();
+  });
+
+  test("deletion and expiration discard hidden calls only within their scope", async () => {
+    const registry = SqliteTaskRegistry.open(join(await privateDir(), "tasks.sqlite"));
+    registry.checkpointTranscript("phone", { ...snapshot, startedAt: "2026-10-25T10:00:00.001Z" });
+    registry.checkpointTranscript("phone", { ...snapshot, id: "expired" });
+    registry.checkpointTranscript("other", {
+      ...snapshot,
+      id: "active",
+      startedAt: "2026-10-25T10:00:00.001Z",
+    });
+    registry.deleteTranscript("phone", snapshot.id);
+    registry.deleteTranscript("phone", "active");
+    registry.purgeTranscripts(snapshot.startedAt);
+    registry.recoverTranscripts();
+    assert.deepEqual(registry.transcripts("phone"), []);
+    assert.equal(registry.transcript("other", "active")?.status, "incomplete");
+    registry.close();
+  });
+
+  test("a failed recovery leaves all snapshots available for retry", async () => {
+    const path = join(await privateDir(), "tasks.sqlite");
+    const registry = SqliteTaskRegistry.open(path);
+    registry.checkpointTranscript("phone", snapshot);
+    registry.checkpointTranscript("phone", { ...snapshot, id: "second" });
+    const db = new DatabaseSync(path);
+    db.exec(`CREATE TRIGGER reject_second BEFORE INSERT ON assistant_transcripts
+      WHEN NEW.id = 'second' BEGIN SELECT RAISE(ABORT, 'recovery interrupted'); END`);
+    assert.throws(() => registry.recoverTranscripts(), /recovery interrupted/);
+    assert.deepEqual(registry.transcripts("phone"), []);
+    db.exec("DROP TRIGGER reject_second");
+    db.close();
+    registry.recoverTranscripts();
+    assert.equal(registry.transcripts("phone").length, 2);
+    registry.close();
+  });
+
+  test("version 8 history migrates without status or changes to pending exports", async () => {
+    const path = join(await privateDir(), "tasks.sqlite");
+    const first = SqliteTaskRegistry.open(path);
+    const old = { id: "legacy", startedAt: snapshot.startedAt, text: "Bonjour", truncated: false };
+    const target = { name: "brain", key: "test" };
+    first.saveTranscript("phone", old, target);
+    first.close();
+    const db = new DatabaseSync(path);
+    db.exec(`DROP TRIGGER clear_transcript_checkpoint;
+      DROP TABLE transcript_checkpoints;
+      ALTER TABLE assistant_transcripts DROP COLUMN incomplete;
+      PRAGMA user_version=8`);
+    db.close();
+    const registry = SqliteTaskRegistry.open(path);
+    registry.checkpointTranscript("phone", snapshot);
+    registry.recoverTranscripts();
+    assert.deepEqual(registry.transcript("phone", old.id), old);
+    assert.deepEqual(registry.exportTarget("phone", old.id), target);
+    assert.equal(registry.nextExport()?.id, old.id);
+    registry.close();
+  });
 });

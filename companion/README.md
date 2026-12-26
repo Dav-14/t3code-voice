@@ -142,8 +142,12 @@ Phone history stores available text when the session closes. For devices enrolle
 in two-speaker archival, new sessions label turns with `Vous` and `Assistant`,
 including on API fallback. Other devices and legacy export destinations keep
 assistant replies only. The [sidecar review queue](#sidecar-mode) separately
-archives Codex calls. It does not backfill phone history. The text may be partial after an
-interruption and is lost if the companion crashes before closing the session.
+archives Codex calls. It does not backfill phone history. During two-speaker calls the companion checkpoints received text to SQLite
+once per second while speech changes. On restart it restores the last checkpoint.
+The list and detail include `status: "incomplete"` for recovered, failed or
+server-interrupted two-speaker calls. Unsaved words can be lost. This status is
+independent of the length limit. A socket worker with crash recovery can publish
+the filtered partial transcript under the same status in the private archive.
 It keeps at most 32,768 UTF-16 code units per session and marks longer transcripts
 as truncated. Each pairing keeps up to 100 sessions. Entries expire 30 days
 after session start. The companion purges expired rows on startup, hourly, and
