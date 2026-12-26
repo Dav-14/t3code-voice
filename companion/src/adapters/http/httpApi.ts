@@ -195,6 +195,7 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
         if (hasBody(request)) return sendJson(response, 400, { error: "unexpected_body" });
         const transcript = history.transcript(deviceId, exportId);
         if (!transcript) return sendJson(response, 404, { error: "not_found" });
+        if (transcript.bothSpeakers) return sendJson(response, 503, { error: "export_disabled" });
         const archive = await options.repositories.archive(
           deviceId,
           history.exportTarget(deviceId, exportId),
@@ -219,13 +220,16 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       const id = /^\/transcripts\/([A-Za-z0-9_-]{1,64})$/.exec(path)?.[1];
       if (id && request.method === "GET") {
         const transcript = history.transcript(deviceId, id);
-        if (transcript)
+        if (transcript) {
+          const { bothSpeakers, ...detail } = transcript;
           return sendJson(response, 200, {
-            ...transcript,
+            ...detail,
             exportAvailable:
+              !bothSpeakers &&
               (await options.repositories.archive(deviceId, history.exportTarget(deviceId, id))) !==
-              undefined,
+                undefined,
           });
+        }
       }
       if (id && request.method === "DELETE" && history.deleteTranscript(deviceId, id)) {
         response.writeHead(204);

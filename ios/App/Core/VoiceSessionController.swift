@@ -113,27 +113,36 @@ enum VoiceCallEvent: Equatable {
     /// The user pressed the AirPods stem: iOS asks to mute or unmute.
     case headsetMuteChanged(muted: Bool)
     case audioLevels(local: Double, remote: Double)
-    case assistantText(stream: TranscriptStream, delta: String, eventID: String?)
+    case speech(Speaker, stream: TranscriptStream, delta: String, eventID: String?)
     case speechBoundary
 
-    enum TranscriptStream { case live, realtime }
+    enum Speaker: String { case user = "Vous", assistant = "Assistant" }
+    enum TranscriptStream { case live, realtime, codex }
 
-    /// Keep spoken assistant text only. Never display tool arguments, input or other messages.
+    /// Accept only audio transcripts. Other messages can contain tool arguments.
     static func decode(_ data: Data) -> VoiceCallEvent? {
         guard let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = message["type"] as? String else { return nil }
         switch type {
         case "session.started": return .sessionStarted
         case "session.closed": return .sessionClosed
-        case "session.input_transcript.delta", "session.output_transcript.done",
-             "response.output_audio_transcript.done", "input_audio_buffer.speech_started":
+        case "session.output_transcript.done", "response.output_audio_transcript.done",
+             "input_audio_buffer.speech_started":
             return .speechBoundary
-        case "session.output_transcript.delta", "response.output_audio_transcript.delta":
+        case "input_transcript.added", "output_transcript.added":
+            guard let item = message["item"] as? [String: Any],
+                  let text = item["text"] as? String, !text.isEmpty else { return nil }
+            return .speech(
+                type == "input_transcript.added" ? .user : .assistant,
+                stream: .codex, delta: text, eventID: item["id"] as? String ?? message["event_id"] as? String
+            )
+        case "session.input_transcript.delta", "session.output_transcript.delta",
+             "conversation.item.input_audio_transcription.delta", "response.output_audio_transcript.delta":
             guard let text = message["delta"] as? String, !text.isEmpty else { return nil }
-            return .assistantText(
-                stream: type == "session.output_transcript.delta" ? .live : .realtime,
-                delta: text,
-                eventID: message["event_id"] as? String
+            return .speech(
+                type.contains("input_") ? .user : .assistant,
+                stream: type.hasPrefix("session.") ? .live : .realtime,
+                delta: text, eventID: message["event_id"] as? String
             )
         default: return nil
         }
@@ -188,7 +197,8 @@ final class VoiceSessionController: ObservableObject {
     private(set) var audioLevel = 0.0
     @Published private(set) var transcript = ""
     private var remoteLevel = 0.0
-    private var transcriptStream: VoiceCallEvent.TranscriptStream?
+    private var transcriptStreams: [VoiceCallEvent.Speaker: VoiceCallEvent.TranscriptStream] = [:]
+    private var lastSpeaker: VoiceCallEvent.Speaker?
     private var recentEvents: [String] = []
     private var startParagraph = false
 
@@ -291,23 +301,30 @@ final class VoiceSessionController: ObservableObject {
 
     func clearTranscript() {
         transcript = ""
-        transcriptStream = nil
+        transcriptStreams.removeAll()
+        lastSpeaker = nil
         recentEvents.removeAll()
         startParagraph = false
     }
 
-    private func append(_ delta: String, from stream: VoiceCallEvent.TranscriptStream, eventID: String?) {
-        // Some engines mirror the same audio in two event formats. Keep the first stream.
-        guard transcriptStream == nil || transcriptStream == stream else { return }
-        transcriptStream = stream
+    private func append(
+        _ delta: String, speaker: VoiceCallEvent.Speaker, stream: VoiceCallEvent.TranscriptStream, eventID: String?
+    ) {
+        // Input and output can use different formats. Ignore mirrors independently.
+        if let selected = transcriptStreams[speaker], selected != stream { return }
+        transcriptStreams[speaker] = stream
         if let eventID, !eventID.isEmpty {
-            guard !recentEvents.contains(eventID) else { return }
-            recentEvents.append(eventID)
+            let key = speaker.rawValue + "/" + eventID
+            guard !recentEvents.contains(key) else { return }
+            recentEvents.append(key)
             if recentEvents.count > 64 { recentEvents.removeFirst() }
         }
-        let separator = startParagraph && !transcript.isEmpty ? "\n" : ""
+        let newTurn = startParagraph || lastSpeaker != speaker
+        let separator = transcript.isEmpty ? "" : "\n\n"
+        let prefix = newTurn ? "\(separator)\(speaker.rawValue) · " : ""
+        transcript += prefix + delta
+        lastSpeaker = speaker
         startParagraph = false
-        transcript += separator + delta
     }
 
     private func updateLevel(local: Double, remote: Double) {
@@ -334,9 +351,9 @@ final class VoiceSessionController: ObservableObject {
             guard case let .live(muted) = state else { return }
             remoteLevel = bounded(remote)
             updateLevel(local: muted ? 0 : bounded(local), remote: remoteLevel)
-        case let .assistantText(stream, delta, eventID):
+        case let .speech(speaker, stream, delta, eventID):
             guard state.isLive else { return }
-            append(delta, from: stream, eventID: eventID)
+            append(delta, speaker: speaker, stream: stream, eventID: eventID)
         case .speechBoundary:
             startParagraph = true
         case .sessionClosed:

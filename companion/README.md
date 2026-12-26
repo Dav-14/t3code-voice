@@ -111,7 +111,7 @@ Routes:
   closing it 15 seconds after opening, when a conversation starts on that device,
   or on shutdown, whichever comes first.
 - `GET /transcripts` returns a `transcripts` array with `id`, `startedAt` and `truncated`
-  for this device's closed sessions with spoken replies, newest first. `startedAt` is
+  for this device's closed sessions with saved speech, newest first. `startedAt` is
   an ISO 8601 UTC timestamp. `GET /transcripts/:id` adds `text` and `exportAvailable`
   (whether this transcript can be saved or retried manually). `DELETE /transcripts/:id` removes the entry and
   returns `204`. Unknown, expired and other devices' entries all return `404`. Responses use `no-store`.
@@ -138,11 +138,13 @@ Routes:
 - `DELETE /sessions/:id` ends the device's session: `204`, or `404` when the device has no
   session with this id.
 
-Phone history stores only assistant text when the session closes. The optional
-[sidecar review queue](#sidecar-mode) separately persists both speakers in Codex. An assistant
-read-back may repeat personal information. The text may be partial after an
+Phone history stores available text when the session closes. For devices enrolled
+in two-speaker archival, new sessions label turns with `Vous` and `Assistant`,
+including on API fallback. Other devices and legacy export destinations keep
+assistant replies only. The [sidecar review queue](#sidecar-mode) separately
+archives Codex calls. It does not backfill phone history. The text may be partial after an
 interruption and is lost if the companion crashes before closing the session.
-It keeps at most 32,768 UTF-16 code units per session and marks longer replies
+It keeps at most 32,768 UTF-16 code units per session and marks longer transcripts
 as truncated. Each pairing keeps up to 100 sessions. Entries expire 30 days
 after session start. The companion purges expired rows on startup, hourly, and
 before serving history. Re-pairing creates a new history. Delete entries before

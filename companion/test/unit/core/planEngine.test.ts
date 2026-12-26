@@ -337,9 +337,17 @@ test("the Codex archive replaces the automatic assistant-only export and keeps p
   });
   assert.equal(result.status, "opened");
   assert.equal(planEngine.last.request.archiveVoice, true);
-  planEngine.last.emit({ type: "speech", speaker: "assistant", text: "Bonjour" });
+  for (const text of ["Ma ques", "tion"]) {
+    planEngine.last.emit({ type: "speech", speaker: "user", text });
+  }
+  planEngine.last.emit({ type: "speech", speaker: "assistant", text: "Bon" });
+  planEngine.last.emit({ type: "speech", speaker: "assistant", text: "jour" });
+  planEngine.last.emit({ type: "speech", speaker: "user", text: "Merci" });
   await sessions.close("d1", result.sessionId);
-  assert.equal(registry.transcript("d1", result.sessionId)?.text, "Bonjour");
+  assert.equal(
+    registry.transcript("d1", result.sessionId)?.text,
+    "Vous · Ma question\n\nAssistant · Bonjour\n\nVous · Merci",
+  );
   assert.equal(registry.exportTarget("d1", result.sessionId), null);
 });
 
@@ -353,8 +361,12 @@ test("API fallback keeps history without publishing a partial sidecar transcript
   });
   assert.equal(result.status, "opened");
   assert.equal(apiEngine.last.request.archiveVoice, undefined);
+  apiEngine.last.emit({ type: "speech", speaker: "user", text: "Salut" });
   apiEngine.last.emit({ type: "speech", speaker: "assistant", text: "Bonjour" });
   await sessions.close("d1", result.sessionId);
-  assert.equal(registry.transcript("d1", result.sessionId)?.text, "Bonjour");
+  assert.equal(
+    registry.transcript("d1", result.sessionId)?.text,
+    "Vous · Salut\n\nAssistant · Bonjour",
+  );
   assert.equal(registry.exportTarget("d1", result.sessionId), null);
 });

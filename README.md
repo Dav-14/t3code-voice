@@ -97,9 +97,10 @@ The iPhone exchanges audio with the voice engine over WebRTC. The companion
 handles pairing, session setup and T3 tools. T3 credentials and voice provider
 keys stay on the server.
 
-**Historique vocal** shows the text the engine supplied for assistant replies.
-The companion keeps up to 100 sessions per pairing for 30 days. It does not
-include recordings or your turns in that history. Replies can quote you.
+**Conversation vocale** displays both speakers as the engine sends text.
+**Historique vocal** includes both speakers for new sessions with two-speaker
+archival enabled. Other sessions retain assistant replies only. The companion
+keeps up to 100 sessions per pairing for 30 days, without audio recordings.
 
 With the optional [sidecar review queue](companion/README.md#sidecar-mode),
 an authorized server worker can publish both speakers' filtered words as one

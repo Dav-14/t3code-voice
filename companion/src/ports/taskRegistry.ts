@@ -47,6 +47,8 @@ export interface TranscriptSummary {
 }
 
 export interface AssistantTranscript extends TranscriptSummary {
+  /** Never forward two-speaker history to a legacy reply archive. */
+  bothSpeakers?: true;
   text: string;
 }
 
@@ -63,7 +65,7 @@ export interface ExportJob {
 }
 
 export interface TaskRegistry {
-  /** Assistant replies from the last 100 closed sessions per paired device. */
+  /** Speech from the last 100 closed sessions per paired device. */
   saveTranscript(deviceId: string, transcript: AssistantTranscript, target?: ExportTarget): void;
   nextExport(): ExportJob | null;
   exportTarget(deviceId: string, id: string): ExportTarget | null;

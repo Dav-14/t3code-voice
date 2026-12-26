@@ -12,7 +12,7 @@ struct ActivityView: View {
                 VStack(spacing: 24) {
                     VoiceOrb()
                     VoiceControls()
-                    AssistantTranscript()
+                    ConversationTranscript()
                     content
                 }
                 .padding(.horizontal, 18)
@@ -194,7 +194,7 @@ private struct ConversationRow: View {
     }
 }
 
-private struct AssistantTranscript: View {
+private struct ConversationTranscript: View {
     @EnvironmentObject private var session: VoiceSessionController
     @State private var showTranscript = false
     @State private var confirmClear = false
@@ -206,7 +206,7 @@ private struct AssistantTranscript: View {
             } label: {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack {
-                        Label("Réponses vocales", systemImage: "captions.bubble")
+                        Label("Conversation vocale", systemImage: "captions.bubble")
                             .font(.subheadline.bold())
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption.bold())
@@ -221,7 +221,7 @@ private struct AssistantTranscript: View {
                 .background(.indigo.opacity(0.16), in: RoundedRectangle(cornerRadius: 20))
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Afficher toutes les réponses de cette session")
+            .accessibilityHint("Afficher toute la conversation")
             .sheet(isPresented: $showTranscript) {
                 NavigationStack {
                     ScrollView {
@@ -231,7 +231,7 @@ private struct AssistantTranscript: View {
                             .padding()
                     }
                     .defaultScrollAnchor(.bottom, for: .initialOffset)
-                    .navigationTitle("Réponses vocales")
+                    .navigationTitle("Conversation vocale")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
@@ -240,7 +240,7 @@ private struct AssistantTranscript: View {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button("Effacer", role: .destructive) { confirmClear = true }
                                 .confirmationDialog(
-                                    "Effacer les réponses affichées sur cet iPhone ?",
+                                    "Effacer la conversation affichée sur cet iPhone ?",
                                     isPresented: $confirmClear,
                                     titleVisibility: .visible
                                 ) {

@@ -169,7 +169,7 @@ final class VoiceSessionControllerTests: XCTestCase {
 
     // MARK: Transcript
 
-    func testOnlyAssistantSpeechFromOneEventStreamIsDisplayed() async {
+    func testConversationShowsBothSpeakersWithoutMirroredReplies() async {
         await startLiveSession()
         let messages = [
             #"{"type":"session.input_transcript.delta","delta":"Ma question"}"#,
@@ -183,10 +183,28 @@ final class VoiceSessionControllerTests: XCTestCase {
         for message in messages {
             if let event = VoiceCallEvent.decode(Data(message.utf8)) { await call.emit(event) }
         }
-        XCTAssertEqual(controller.transcript, "Deux appels.\nTerminé.")
+        XCTAssertEqual(controller.transcript, "Vous · Ma question\n\nAssistant · Deux appels.\n\nAssistant · Terminé.")
         XCTAssertEqual(transport.requests.count, 1)
         XCTAssertNil(VoiceCallEvent.decode(Data("invalid".utf8)))
         XCTAssertNil(VoiceCallEvent.decode(Data(#"{"type":"response.text.delta","delta":"ignore"}"#.utf8)))
+    }
+
+    func testCodexInputAndRealtimeOutputHaveIndependentStreams() async throws {
+        await startLiveSession()
+        for message in [
+            #"{"type":"input_transcript.added","item":{"id":"a","text":"Ma"}}"#,
+            #"{"type":"input_transcript.added","item":{"id":"a","text":"Ma"}}"#,
+
+            #"{"type":"input_transcript.added","item":{"text":" question"}}"#,
+            #"{"type":"session.input_transcript.delta","delta":"Ma question"}"#,
+            #"{"type":"response.output_audio_transcript.delta","delta":"Oui."}"#,
+            #"{"type":"input_transcript.added","item":{"text":"Merci."}}"#,
+        ] {
+            let event = try XCTUnwrap(VoiceCallEvent.decode(Data(message.utf8)))
+            await call.emit(event)
+        }
+        XCTAssertEqual(controller.transcript, "Vous · Ma question\n\nAssistant · Oui.\n\nVous · Merci.")
+        XCTAssertNil(VoiceCallEvent.decode(Data(#"{"type":"input_transcript.added","item":{"arguments":"ignore"}}"#.utf8)))
     }
 
     func testTranscriptSurvivesHangUpButNotANewSessionOrExplicitErase() async throws {
@@ -195,7 +213,7 @@ final class VoiceSessionControllerTests: XCTestCase {
         let event = try XCTUnwrap(VoiceCallEvent.decode(Data(message.utf8)))
         await call.emit(event)
         await controller.end()
-        XCTAssertEqual(controller.transcript, "Bonjour.")
+        XCTAssertEqual(controller.transcript, "Assistant · Bonjour.")
         transport.responses = [opened]
         await controller.start()
         XCTAssertEqual(controller.transcript, "")
@@ -203,7 +221,7 @@ final class VoiceSessionControllerTests: XCTestCase {
         await call.emit(event)
         XCTAssertEqual(controller.transcript, "")
         await calls[1].emit(event)
-        XCTAssertEqual(controller.transcript, "Bonjour.")
+        XCTAssertEqual(controller.transcript, "Assistant · Bonjour.")
         controller.clearTranscript()
         XCTAssertEqual(controller.transcript, "")
     }
@@ -648,7 +666,7 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(transport.requests.count, 1)
         await call.emit(.previewConnected)
         await call.emit(.previewConnected)
-        await call.emit(.assistantText(stream: .live, delta: "sample", eventID: nil))
+        await call.emit(.speech(.assistant, stream: .live, delta: "sample", eventID: nil))
         XCTAssertEqual(controller.previewState, .playing)
         XCTAssertEqual(controller.transcript, "")
         XCTAssertTrue(feedback.shown.isEmpty)

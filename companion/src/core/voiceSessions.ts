@@ -77,7 +77,8 @@ interface Preview {
 interface ActiveSession {
   exportTarget?: OpenSessionRequest["exportTarget"];
   transcript: string;
-  separateReply: boolean;
+  includeBothSpeakers: boolean;
+  lastSpeaker?: "user" | "assistant";
   truncated: boolean;
   id: string;
   deviceId: string;
@@ -428,7 +429,8 @@ export class VoiceSessionManager implements VoiceSessions {
     const opened: ActiveSession = {
       exportTarget: engineSession.archivesConversation ? undefined : request.exportTarget,
       transcript: "",
-      separateReply: false,
+      // Legacy export destinations only have consent for assistant replies.
+      includeBothSpeakers: request.archiveVoice === true && !request.exportTarget,
       truncated: false,
       id,
       deviceId,
@@ -485,6 +487,7 @@ export class VoiceSessionManager implements VoiceSessions {
         {
           id: session.id,
           startedAt: new Date(session.openedAt).toISOString(),
+          ...(session.includeBothSpeakers && { bothSpeakers: true as const }),
           // Redaction can lengthen the text.
           text: text.slice(0, MAX_TRANSCRIPT_LENGTH).replace(/[\uD800-\uDBFF]$/, ""),
           truncated: session.truncated || text.length > MAX_TRANSCRIPT_LENGTH,
@@ -494,7 +497,7 @@ export class VoiceSessionManager implements VoiceSessions {
       if (session.exportTarget) this.outbox?.wake();
     } catch {
       // A history write must never keep the engine running or skip the usage record.
-      this.options.log("t3-voice: could not save the assistant transcript.");
+      this.options.log("t3-voice: could not save the voice transcript.");
     }
   }
 
@@ -703,19 +706,26 @@ export class VoiceSessionManager implements VoiceSessions {
       // The assistant speaking alone, its own warnings included, does not show the user is
       // there. A muted phone sends no audio, so a user transcript means the user speaks.
       if (event.speaker === "user") {
-        session.separateReply = session.transcript.length > 0;
         session.confirmations.heard(event.text);
         this.markActivity(session);
       } else {
         session.confirmations.assistantSpoke();
-        if (event.text && !session.truncated) {
-          const room = MAX_TRANSCRIPT_LENGTH - session.transcript.length;
-          const part = session.separateReply ? `\n\n${event.text}` : event.text;
-          session.separateReply = false;
-          session.transcript += part.slice(0, room);
-          if (part.length > room) session.truncated = true;
-        }
       }
+      if (
+        event.text &&
+        !session.truncated &&
+        (session.includeBothSpeakers || event.speaker === "assistant")
+      ) {
+        const newTurn = session.lastSpeaker !== event.speaker;
+        const separator = newTurn && session.transcript ? "\n\n" : "";
+        const label = event.speaker === "user" ? "Vous" : "Assistant";
+        const prefix = newTurn && session.includeBothSpeakers ? `${label} · ` : "";
+        const part = separator + prefix + event.text;
+        const room = MAX_TRANSCRIPT_LENGTH - session.transcript.length;
+        session.transcript += part.slice(0, room);
+        if (part.length > room) session.truncated = true;
+      }
+      if (event.text || event.speaker === "user") session.lastSpeaker = event.speaker;
       this.options.announcements.heardSpeech(session.id);
       return;
     }

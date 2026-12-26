@@ -75,6 +75,7 @@ const MIGRATIONS = [
    ALTER TABLE assistant_transcripts ADD COLUMN export_due INTEGER;
    ALTER TABLE assistant_transcripts ADD COLUMN export_attempts INTEGER NOT NULL DEFAULT 0;
    CREATE INDEX exports_due ON assistant_transcripts(export_due) WHERE export_due IS NOT NULL`,
+  "ALTER TABLE assistant_transcripts ADD COLUMN both_speakers INTEGER NOT NULL DEFAULT 0",
 ];
 
 interface Row {
@@ -220,15 +221,17 @@ export class SqliteTaskRegistry implements TaskRegistry {
   }
 
   saveTranscript(deviceId: string, transcript: AssistantTranscript, target?: ExportTarget) {
+    if (transcript.bothSpeakers && target) throw new Error("Cannot export two-speaker history");
     this.db
-      .prepare(`INSERT INTO assistant_transcripts (device_id, id, started_at, truncated, text,export_name,export_key,export_due)
-      VALUES (?, ?, ?, ?, ?,?,?,?) ON CONFLICT(id) DO NOTHING`)
+      .prepare(`INSERT INTO assistant_transcripts (device_id, id, started_at, truncated, text, both_speakers, export_name, export_key, export_due)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`)
       .run(
         deviceId,
         transcript.id,
         transcript.startedAt,
         Number(transcript.truncated),
         transcript.text,
+        Number(!!transcript.bothSpeakers),
         target?.name ?? null,
         target?.key ?? null,
         target ? 0 : null,
@@ -281,7 +284,7 @@ export class SqliteTaskRegistry implements TaskRegistry {
 
   transcript(deviceId: string, id: string) {
     const row = this.db
-      .prepare(`SELECT started_at, truncated, text FROM assistant_transcripts
+      .prepare(`SELECT started_at, truncated, text, both_speakers FROM assistant_transcripts
       WHERE device_id = ? AND id = ?`)
       .get(deviceId, id);
     return row === undefined
@@ -291,6 +294,7 @@ export class SqliteTaskRegistry implements TaskRegistry {
           startedAt: String(row.started_at),
           truncated: Boolean(row.truncated),
           text: String(row.text),
+          ...(Boolean(row.both_speakers) && { bothSpeakers: true as const }),
         };
   }
 

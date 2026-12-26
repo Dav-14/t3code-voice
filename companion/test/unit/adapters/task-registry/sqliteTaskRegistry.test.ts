@@ -219,6 +219,27 @@ describe("SQLite task registry", () => {
 });
 
 describe("Assistant transcripts", () => {
+  test("two-speaker history stays private across restarts", async () => {
+    const path = join(await privateDir(), "tasks.sqlite");
+    const first = SqliteTaskRegistry.open(path);
+    const item = {
+      id: "session",
+      startedAt: "2026-10-25T10:00:00.000Z",
+      truncated: false,
+      text: "Vous · Bonjour",
+      bothSpeakers: true as const,
+    };
+    first.saveTranscript("phone", item);
+    first.close();
+    const registry = SqliteTaskRegistry.open(path);
+    assert.deepEqual(registry.transcript("phone", item.id), item);
+    assert.throws(() =>
+      registry.saveTranscript("phone", { ...item, id: "other" }, { name: "brain", key: "test" }),
+    );
+    assert.equal(registry.nextExport(), null);
+    registry.close();
+  });
+
   test("survive restarts, are scoped to one device and expire at the cutoff", async () => {
     const path = join(await privateDir(), "tasks.sqlite");
     const first = SqliteTaskRegistry.open(path);

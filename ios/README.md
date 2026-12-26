@@ -66,11 +66,12 @@ archived copies are retained separately.
 
 ## Voice history
 
-Tap **Réponses de T3** to expand captions when the audio channel supplies text.
+Tap **Conversation vocale** to read both speakers when the audio channel supplies text.
 Clearing this view removes the local copy. The next session also clears it.
 After the session ends, use **⋯ → Historique vocal** to open or delete a server transcript.
-The companion saves only the assistant’s transcript events, without audio or user turns.
-Replies may quote user information. Text can be missing if the engine does not send
+For devices enrolled in two-speaker archival, new history entries label your words
+as **Vous** and replies as **Assistant**. Other entries contain replies only.
+History excludes audio recordings. Text can be missing if the engine does not send
 it, or if the companion stops before closing the session. A partial entry is marked.
 The companion keeps up to 100 entries per pairing for 30 days. Delete sensitive entries
 before forgetting the companion. A new pairing cannot access the previous history.

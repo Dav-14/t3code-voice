@@ -948,6 +948,42 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
     assert.deepEqual(await (await history("phone-1")).json(), { transcripts: [] });
   });
 
+  test("two-speaker history cannot be exported after switching to a legacy destination", async () => {
+    const { auth, voiceSessions, engine } = voiceApi();
+    let saves = 0;
+    const url = await startApi({
+      auth,
+      voiceSessions,
+      repositories: legacyRepositories({
+        async save() {
+          saves++;
+          return "saved";
+        },
+      }),
+    });
+    const result = await voiceSessions.open("d1", {
+      sdpOffer: OFFER,
+      timeZone: null,
+      archiveVoice: true,
+    });
+    assert.equal(result.status, "opened");
+    engine.last.emit({ type: "speech", speaker: "user", text: "Question" });
+    engine.last.emit({ type: "speech", speaker: "assistant", text: "Réponse" });
+    await voiceSessions.close("d1", result.sessionId);
+    const detail = `${url}/transcripts/${result.sessionId}`;
+    const headers = { authorization: "Bearer phone-1" };
+    const response = await fetch(detail, { headers });
+    assert.deepEqual(await response.json(), {
+      id: result.sessionId,
+      startedAt: "2026-10-26T10:00:00.000Z",
+      truncated: false,
+      text: "Vous · Question\n\nAssistant · Réponse",
+      exportAvailable: false,
+    });
+    assert.equal((await fetch(`${detail}/export`, { method: "POST", headers })).status, 503);
+    assert.equal(saves, 0);
+  });
+
   test("only the owner can explicitly export a closed session and cannot supply the destination", async () => {
     const { auth, voiceSessions, engine } = voiceApi();
     const archived: unknown[] = [];

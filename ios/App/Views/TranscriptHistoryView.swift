@@ -28,7 +28,7 @@ struct TranscriptHistoryView: View {
             if entries.isEmpty {
                 ContentUnavailableView(
                     "Aucune transcription", systemImage: "text.bubble",
-                    description: Text("Les réponses enregistrées par le compagnon apparaissent ici après la conversation.")
+                    description: Text("Les transcriptions enregistrées par le compagnon apparaissent ici après la conversation.")
                 )
             } else {
                 List {
@@ -50,7 +50,7 @@ struct TranscriptHistoryView: View {
                             }
                         }
                     } footer: {
-                        Text("Le compagnon conserve les réponses de T3 pendant 30 jours maximum. Les 100 dernières conversations enregistrées sont affichées ici. Les archives privées du Brain sont conservées séparément.")
+                        Text("Le compagnon conserve les transcriptions pendant 30 jours maximum. Les 100 dernières conversations enregistrées sont affichées ici. Les archives privées du Brain sont conservées séparément.")
                     }
                 }
             }
@@ -170,7 +170,7 @@ private struct TranscriptDetail: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(deleting)
                 .confirmationDialog(
-                    "Archiver ces réponses pour le Brain ?",
+                    "Archiver cette transcription pour le Brain ?",
                     isPresented: $confirmExport,
                     titleVisibility: .visible
                 ) {
@@ -179,7 +179,7 @@ private struct TranscriptDetail: View {
                     }
                     Button("Annuler", role: .cancel) {}
                 } message: {
-                    Text("Le texte brut des réponses peut contenir des informations privées. L’archive reste disponible après suppression ou expiration de l’historique. Aucune connaissance n’est validée automatiquement.")
+                    Text("Le texte de la conversation peut contenir des informations privées. L’archive reste disponible après suppression ou expiration de l’historique. Aucune connaissance n’est validée automatiquement.")
                 }
             }
         }
