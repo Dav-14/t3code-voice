@@ -530,7 +530,7 @@ Every paired caller can then run commands with the T3 process's permissions
 without routine approvals. In this mode the shared voice prompt also skips
 the extra spoken confirmation for explicit requests. Supervised socket calls
 still ask before changes, sends and task launches. Prompts cannot enforce
-authorization. Use secure input for secrets and never dictate them.
+authorization. Voice never asks for passwords. It can only report a T3 Approvals request when the service confirms submission. An unavailable integration leaves the action blocked.
 MCP services still require their own authentication and may request input.
 
 Each call creates a persistent T3 thread in that project, including calls

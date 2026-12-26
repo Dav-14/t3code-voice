@@ -98,6 +98,9 @@ for (const fullAccess of [false, true]) {
     await opening;
     assert.match(prompt, /autorisations de T3/);
     assert.match(prompt, /secret à voix haute/);
+    assert.match(prompt, /T3 Approvals si disponible/);
+    assert.doesNotMatch(prompt, /utilise la saisie sécurisée/);
+    assert.match(prompt, /Sans confirmation réelle du service/);
     assert.equal(prompt.includes("attends un oui explicite"), !fullAccess);
     assert.equal(prompt.includes("sans confirmation vocale supplémentaire"), fullAccess);
     if (fullAccess) assert.doesNotMatch(prompt, /confirmations et relectures obligatoires/);

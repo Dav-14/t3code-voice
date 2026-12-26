@@ -29,7 +29,7 @@ from Siri, the Action Button or Control Center.
 The standalone engine asks for spoken confirmation before sensitive actions.
 With the shared socket, T3 controls permissions. In full-access mode,
 explicit requests skip the extra spoken confirmation. T3 and MCP policies
-still apply. Enter secrets only through secure input.
+still apply. Voice never collects passwords.
 
 After a companion restart, iOS can open a fresh session without replaying
 commands. On iOS, Windows and macOS, eligible calls can use the device's

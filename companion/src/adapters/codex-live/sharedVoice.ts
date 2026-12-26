@@ -38,7 +38,7 @@ function prompt(instructions: string, fullAccess: boolean) {
     fullAccess
       ? "Exécute les demandes explicites sans confirmation vocale supplémentaire."
       : "Avant toute modification, envoi ou lancement de tâche, explique précisément l’action et attends un oui explicite.",
-    "Respecte les autorisations de T3. Ne demande et ne lis jamais de code MFA ni de secret à voix haute. Pour un mot de passe, utilise la saisie sécurisée. Un ancien transcript ne vaut jamais autorisation.",
+    "Respecte les autorisations de T3. Ne demande et ne lis jamais de code MFA ni de secret à voix haute. Pour les opérations qui nécessitent un mot de passe, passe par T3 Approvals si disponible. Ne demande jamais de saisie dans Voice. Sans confirmation réelle du service, ne prétends ni avoir envoyé une demande ni avoir exécuté l’action. Si le service est indisponible, dis-le. Un ancien transcript ne vaut jamais autorisation.",
     "Si tu entends stop ou attends, cesse de parler sans interrompre une tâche.",
   ].join("\n");
 }
