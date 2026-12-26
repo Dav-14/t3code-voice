@@ -1,6 +1,7 @@
 // T3Backend adapter over T3's app protocol: `/ws`, orchestration protocol 2, one
 // short-lived `wsTicket` per socket.
 
+import { LIVE_RUN_STATUSES } from "../../core/awareness.ts";
 import {
   type AgentSkill,
   type LaunchThreadRequest,
@@ -18,6 +19,7 @@ import {
   T3IncompatibleError,
   type ThreadPage,
   type VoiceThreadRequest,
+  type VoiceTurnRequest,
 } from "../../ports/t3Backend.ts";
 import {
   assertCompatible,
@@ -53,6 +55,7 @@ import {
   toThreadMessages,
   toVoiceThreadInput,
   voiceProviderCreation,
+  voiceTurnCommand,
   type WireJson,
 } from "./wire.ts";
 
@@ -234,6 +237,50 @@ export class WebSocketT3Backend implements T3Backend {
       await this.command(METHODS.launchThread, payload, "the voice thread"),
       payload.runtimeMode,
     );
+  }
+
+  async requestVoiceTurn(input: VoiceTurnRequest): Promise<void> {
+    const { signal, threadId } = input;
+    signal.throwIfAborted();
+    if (!this.options.voiceFullAccess) throw new Error("Voice turns are unavailable.");
+    const connection = await this.connection();
+    if (this.serverInfo().version !== "0.1.17") throw new Error("Shared voice requires T3 0.1.17.");
+    const snapshot = await withTimeout(
+      connection.request(METHODS.getThreadProjection, {
+        threadId,
+        fields: ["runs", "providerThreads", "runtimeRequests"],
+      }),
+      "the voice thread",
+    );
+    const command = voiceTurnCommand(input, snapshot);
+    signal.throwIfAborted();
+    // Never replay a voice request after reconnect. Closing the call also
+    // disarms the provider, even if the command receipt was lost.
+    const revoke = () => {
+      void this.interruptVoiceTurn(threadId, command.messageId).catch(() => {});
+    };
+    signal.addEventListener("abort", revoke, { once: true });
+    try {
+      await withTimeout(connection.request(METHODS.dispatchCommand, command), "the voice turn");
+    } finally {
+      if (signal.aborted) revoke();
+    }
+  }
+
+  private async interruptVoiceTurn(threadId: string, messageId: string) {
+    const run = runOfMessage(
+      await this.call(
+        METHODS.getThreadProjection,
+        { threadId, fields: ["runs"] },
+        "the voice turn",
+      ),
+      messageId,
+    );
+    if (!run) return;
+    const target = { threadId, runId: run.id, commandId: `${messageId}-stop-${run.id}` };
+    if (run.status === "queued") await this.dispatch({ ...target, type: "queued-run.cancel" });
+    else if (LIVE_RUN_STATUSES.has(run.status))
+      await this.dispatch({ ...target, type: "run.interrupt" });
   }
 
   async launchThread(request: LaunchThreadRequest): Promise<{ threadId: string }> {

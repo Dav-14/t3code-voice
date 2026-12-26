@@ -139,6 +139,15 @@ export interface VoiceThreadRequest {
   effort: string;
 }
 
+export interface VoiceTurnRequest {
+  threadId: string;
+  projectId: string;
+  codex: string;
+  nonce: string;
+  requestId: string;
+  signal: AbortSignal;
+}
+
 export interface LaunchThreadRequest {
   /** Sending the same id again returns the same thread instead of starting another one. */
   commandId: string;
@@ -227,6 +236,8 @@ export interface T3Backend {
   readThread(threadId: string, options?: ReadThreadOptions): Promise<ThreadPage>;
   /** A fresh T3-managed thread dedicated to one voice call. */
   launchVoiceThread?(input: VoiceThreadRequest): Promise<string>;
+  /** A real turn in the call's existing thread. Only the provider knows the pending work. */
+  requestVoiceTurn?(input: VoiceTurnRequest): Promise<void>;
   launchThread(request: LaunchThreadRequest): Promise<{ threadId: string }>;
   sendMessage(request: SendMessageRequest): Promise<void>;
   /**

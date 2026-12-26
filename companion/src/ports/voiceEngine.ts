@@ -47,6 +47,8 @@ export type VoiceEvent =
   | { type: "closed"; reason: "closed" | "failed" };
 
 export interface VoiceSession {
+  /** A work turn acknowledged by the provider on this call. */
+  readonly workRunning?: boolean;
   /** Elapsed time until the shared provider is ready, then until the SDP answer. */
   readonly startup?: { providerMs: number; negotiationMs: number };
   /** The dedicated Codex thread owns export of both speakers. */

@@ -23,7 +23,13 @@ const request: VoiceSessionRequest = {
   tools: [],
 };
 
-function fixture(t: TestContext, launch: (path: string) => Promise<void>, fullAccess = false) {
+function fixture(
+  t: TestContext,
+  launch: (path: string) => Promise<void>,
+  fullAccess = false,
+  requestTurn: (codex: string, id: string, signal: AbortSignal) => Promise<void> = async () =>
+    assert.fail("unexpected turn"),
+) {
   const directory = mkdtempSync(join(tmpdir(), "voice-"));
   const events: VoiceEvent[] = [];
   const clock = new FakeClock();
@@ -45,7 +51,7 @@ function fixture(t: TestContext, launch: (path: string) => Promise<void>, fullAc
       const path = join(directory, `${nonce}.sock`);
       assert.equal(statSync(path).mode & 0o777, 0o666);
       await launch(path);
-      return "thread";
+      return { thread: "thread", requestTurn };
     },
   });
   t.after(() => {
@@ -98,12 +104,17 @@ for (const fullAccess of [false, true]) {
     peer.socket.write('{"type":"sdp","sdp":"v=0 answer"}\n');
     await opening;
     assert.match(prompt, /autorisations de T3/);
+    assert.match(prompt, /Tu n’as pas d’écran et tu ne vois pas celui de l’utilisateur/);
+    assert.match(prompt, /compréhensible à l’oreille, avec le résultat en premier/);
+    assert.match(prompt, /en parallèle en arrière-plan.*correction.*nom de la tâche/);
     assert.match(prompt, /secret à voix haute/);
     assert.match(prompt, /T3 Approvals si disponible/);
     assert.doesNotMatch(prompt, /utilise la saisie sécurisée/);
     assert.match(prompt, /Sans confirmation réelle du service/);
     assert.equal(prompt.includes("attends un oui explicite"), !fullAccess);
     assert.equal(prompt.includes("sans confirmation vocale supplémentaire"), fullAccess);
+    assert.match(prompt, /même courte.*terminal.*MCP.*Brain/);
+    assert.equal(prompt.includes("conserve le Full Access autorisé"), fullAccess);
     if (fullAccess) assert.doesNotMatch(prompt, /confirmations et relectures obligatoires/);
     peer.socket.end();
   });
@@ -311,7 +322,12 @@ test("the replacement socket must confirm the same Codex thread before receiving
           calls === 3 ? codex.replace("1", "2") : codex,
         );
         started.resolve();
-        return "original";
+        return {
+          thread: "original",
+          async requestTurn() {
+            assert.fail("unexpected turn");
+          },
+        };
       },
     });
   const open = (sessionId: string, recoverFrom?: string) =>
@@ -342,4 +358,129 @@ test("the replacement socket must confirm the same Codex thread before receiving
   await assert.rejects(open("three", "two"), VoiceEngineError);
   await assert.rejects(open("four", "two"), VoiceEngineError);
   assert.equal(calls, 3);
+});
+
+const native = "12345678-1234-1234-1234-123456789012";
+const workId = "ab".repeat(16);
+
+test("speech stays direct, a handoff is single-use, and hangup aborts even a stalled dispatch", async (t) => {
+  let peer!: Awaited<ReturnType<typeof connect>>;
+  const pending = onceSignal();
+  const admitted = onceSignal();
+  let signal!: AbortSignal;
+  let count = 0;
+  const connection = fixture(
+    t,
+    async (path) => {
+      peer = await connect(t, path, native);
+      peer.socket.once("data", () => peer.socket.write('{"type":"sdp","sdp":"v=0 answer"}\n'));
+    },
+    true,
+    async (codex, id, current) => {
+      assert.equal(codex, native);
+      assert.equal(id, workId);
+      count++;
+      signal = current;
+      admitted.resolve();
+      await pending.promise;
+    },
+  );
+  const session = await connection.open();
+  assert.equal((await peer.read()).voiceTurns, true);
+  peer.socket.write('{"type":"speech","speaker":"user","text":"Bonjour"}\n');
+  const ask = `${JSON.stringify({ type: "requestTurn", id: workId })}\n`;
+  peer.socket.write(
+    `${ask + ask + JSON.stringify({ type: "requestTurn", id: `${"ab".repeat(15)}ff` })}\n`,
+  );
+  await admitted.promise;
+  assert.deepEqual(connection.events, [{ type: "speech", speaker: "user", text: "Bonjour" }]);
+  assert.equal((await peer.read()).type, "turnDenied");
+  const closed = session.close(true);
+  assert.equal(signal.aborted, true);
+  assert.equal((await peer.read()).type, "stop");
+  peer.socket.end(`${ask}{"type":"closed","reason":"closed"}\n`);
+  await closed;
+  pending.resolve();
+  assert.equal(count, 1);
+});
+
+test("spoken requests alone never dispatch, and denied or repeated work stays on the call", async (t) => {
+  for (const fullAccess of [false, true]) {
+    let calls = 0;
+    let peer!: Awaited<ReturnType<typeof connect>>;
+    const connection = fixture(
+      t,
+      async (path) => {
+        peer = await connect(t, path, native);
+        peer.socket.once("data", () => peer.socket.write('{"type":"sdp","sdp":"v=0 answer"}\n'));
+      },
+      fullAccess,
+      async () => {
+        calls++;
+        throw Error("private");
+      },
+    );
+    const heard = onceSignal();
+    const session = await connection.engine.openSession(request, (e) => {
+      if (e.type === "speech") heard.resolve();
+    });
+    await peer.read();
+    peer.socket.write('{"type":"speech","speaker":"user","text":"Ouvre un chat"}\n');
+    await heard.promise;
+    assert.equal(calls, 0);
+    const ask = `${JSON.stringify({ type: "requestTurn", id: workId })}\n`;
+    peer.socket.write(ask + ask);
+    assert.deepEqual(await peer.read(), { type: "turnDenied", id: workId });
+    session.speak("OK");
+    assert.equal((await peer.read()).type, "speak");
+    peer.socket.end('{"type":"closed","reason":"closed"}\n');
+    await once(peer.socket, "close");
+    assert.equal(calls, fullAccess ? 1 : 0);
+  }
+});
+
+test("only unstarted turns time out and completed work is not cancelled on close", async (t) => {
+  let peer!: Awaited<ReturnType<typeof connect>>;
+  let started = onceSignal();
+  const signals: AbortSignal[] = [];
+  const connection = fixture(
+    t,
+    async (path) => {
+      peer = await connect(t, path, native);
+      peer.socket.once("data", () => peer.socket.write('{"type":"sdp","sdp":"v=0 answer"}\n'));
+    },
+    true,
+    async (_codex, _id, signal) => {
+      signals.push(signal);
+      started.resolve();
+    },
+  );
+  const session = await connection.open();
+  await peer.read();
+  const send = (type: string, id: string) => peer.socket.write(`${JSON.stringify({ type, id })}\n`);
+  send("requestTurn", workId);
+  await started.promise;
+  assert.equal(session.workRunning, false);
+  connection.clock.advance(55000);
+  assert.deepEqual(await peer.read(), { type: "turnDenied", id: workId });
+  assert.equal(signals[0]?.aborted, true);
+  started = onceSignal();
+  const next = "ee".repeat(16);
+  send("requestTurn", next);
+  await started.promise;
+  send("turnStarted", workId);
+  send("turnStarted", next);
+  send("turnEnded", workId);
+  send("requestTurn", "cc".repeat(16));
+  assert.equal((await peer.read()).type, "turnDenied");
+  assert.equal(session.workRunning, true);
+  connection.clock.advance(120000);
+  assert.equal(signals[1]?.aborted, false);
+  send("turnEnded", next);
+  peer.socket.end('{"type":"closed","reason":"closed"}\n');
+  await once(peer.socket, "close");
+  await session.close();
+  assert.equal(session.workRunning, false);
+  assert.equal(signals[1]?.aborted, false);
+  assert.equal(connection.clock.pendingTimers(), 0);
 });

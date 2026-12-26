@@ -17,7 +17,14 @@ interface Options {
   continuityDirectory?: string;
   fullAccess: boolean;
   directory: string;
-  launch: (request: VoiceSessionRequest, nonce: string, resume?: Binding) => Promise<string>;
+  launch: (
+    request: VoiceSessionRequest,
+    nonce: string,
+    resume?: Binding,
+  ) => Promise<{
+    thread: string;
+    requestTurn(codex: string, requestId: string, signal: AbortSignal): Promise<void>;
+  }>;
   local: VoiceEngine & {
     listVoices(): Promise<string[]>;
     listModels(): Promise<{ model: string; efforts: string[] }[]>;
@@ -37,9 +44,12 @@ function prompt(instructions: string, fullAccess: boolean) {
   );
   return [
     ...(index < 0 ? lines : lines.slice(0, index)),
-    "Pour vérifier un fait, utiliser un MCP ou une compétence, délègue à Codex dans ce fil. Rapporte seulement le résultat vérifié. Si un accès manque, dis-le.",
+    "Réponds directement aux échanges simples. Ne crée aucun chat pour une conversation ordinaire.",
+    "Transmets chaque nouvelle demande explicite sans attendre la fin des travaux précédents. Pour des tâches indépendantes, demande à Codex de les lancer en parallèle en arrière-plan. Distingue une correction d’une nouvelle tâche. Reste disponible et annonce chaque résultat avec le nom de la tâche.",
+    "Pour une recherche approfondie, une tâche longue ou une action sur un chat T3, transmets la demande à Codex. Précise le projet, le modèle et l’environnement demandés. Attends un résultat vérifié avant d’annoncer un succès.",
+    "Pour toute action ou vérification, même courte, transmets la demande à Codex dans ce fil. Il peut utiliser les outils disponibles, notamment le terminal, les fichiers, le Web, les applications, les MCP, les compétences et le Brain. Signale tout accès manquant.",
     fullAccess
-      ? "Exécute les demandes explicites sans confirmation vocale supplémentaire."
+      ? "Exécute les demandes explicites sans confirmation vocale supplémentaire. Pour les nouveaux chats et les délégations, conserve le Full Access autorisé sauf demande contraire. Garde les permissions des chats existants."
       : "Avant toute modification, envoi ou lancement de tâche, explique précisément l’action et attends un oui explicite.",
     "Respecte les autorisations de T3. Ne demande et ne lis jamais de code MFA ni de secret à voix haute. Pour les opérations qui nécessitent un mot de passe, passe par T3 Approvals si disponible. Ne demande jamais de saisie dans Voice. Sans confirmation réelle du service, ne prétends ni avoir envoyé une demande ni avoir exécuté l’action. Si le service est indisponible, dis-le. Un ancien transcript ne vaut jamais autorisation.",
     "Si tu entends stop ou attends, cesse de parler sans interrompre une tâche.",
@@ -90,6 +100,9 @@ export class SharedVoiceEngine implements VoiceEngine {
       let state: "connecting" | "ready" | "starting" | "live" | "stopping" | "ended" = "connecting";
       let launched = false;
       let thread: string | undefined;
+      let binding: Awaited<ReturnType<Options["launch"]>> | undefined;
+      const seen = new Set<string>();
+      let work: { id: string; controller: AbortController; cancelStart?: () => void } | undefined;
       let codex: string | undefined;
       let interrupted = false;
       let done!: () => void;
@@ -102,6 +115,8 @@ export class SharedVoiceEngine implements VoiceEngine {
         if (state === "ended") return;
         const active = state === "live" || state === "stopping";
         state = "ended";
+        work?.cancelStart?.();
+        work?.controller.abort();
         lease?.end(interrupted || (active && reason === "failed"));
         cancel();
         if (listener.listening) listener.close();
@@ -130,6 +145,7 @@ export class SharedVoiceEngine implements VoiceEngine {
           voice: request.codexVoice,
           prompt: prompt(request.instructions, fullAccess),
           archive: request.archiveVoice === true,
+          ...(fullAccess && codex && { voiceTurns: true }),
           ...(resume &&
             request.archiveVoice &&
             request.previousSpeech && { history: request.previousSpeech }),
@@ -139,10 +155,31 @@ export class SharedVoiceEngine implements VoiceEngine {
         if (state === "live") {
           interrupted = incomplete;
           state = "stopping";
+          work?.cancelStart?.();
+          work?.controller.abort();
           cancel = clock.schedule(STOP_MS, fail);
           send({ type: "stop", ...(incomplete && { incomplete: true }) });
         }
         return completion;
+      }
+
+      function requestWork(id: string) {
+        if (state !== "live" || seen.has(id)) return;
+        if (seen.size >= 256) return fail();
+        seen.add(id);
+        if (!binding || !codex || !fullAccess || work) return send({ type: "turnDenied", id });
+        const controller = new AbortController();
+        function deny() {
+          if (state !== "live" || work?.id !== id || !work.cancelStart) return;
+          work.cancelStart();
+          work = undefined;
+          controller.abort();
+          send({ type: "turnDenied", id });
+        }
+        // A dispatch receipt can mean queued. Bound only the wait for the
+        // provider to start, never the duration of a running research task.
+        work = { id, controller, cancelStart: clock.schedule(OPEN_MS, deny) };
+        void binding.requestTurn(codex, id, controller.signal).catch(deny);
       }
 
       async function read(peer: Socket) {
@@ -170,6 +207,9 @@ export class SharedVoiceEngine implements VoiceEngine {
               state = "live";
               cancel();
               resolve({
+                get workRunning() {
+                  return state === "live" && work !== undefined && !work.cancelStart;
+                },
                 startup: {
                   providerMs: negotiatingAt - startedAt,
                   negotiationMs: clock.now() - negotiatingAt,
@@ -193,6 +233,23 @@ export class SharedVoiceEngine implements VoiceEngine {
               typeof msg.text === "string"
             ) {
               if (msg.text) onEvent({ type: "speech", speaker: msg.speaker, text: msg.text });
+            } else if (
+              (state === "live" || state === "stopping") &&
+              typeof msg.id === "string" &&
+              /^[a-f0-9]{32}$/.test(msg.id) &&
+              Object.keys(msg).length === 2 &&
+              msg.type === "requestTurn"
+            ) {
+              requestWork(msg.id);
+            } else if (
+              (msg.type === "turnStarted" || msg.type === "turnEnded") &&
+              seen.has(msg.id)
+            ) {
+              if (work && work.id === msg.id) {
+                work.cancelStart?.();
+                delete work.cancelStart;
+                if (msg.type === "turnEnded") work = undefined;
+              }
             } else if (msg.type === "closed") {
               return finish(msg.reason === "closed" ? "closed" : "failed");
             } else return fail();
@@ -224,7 +281,8 @@ export class SharedVoiceEngine implements VoiceEngine {
             // The socket lives on an emptyDir private to the two containers.
             // Their UIDs differ. The listener disappears on the first connection.
             chmodSync(path, 0o666);
-            thread = await launch(request, nonce, resume);
+            binding = await launch(request, nonce, resume);
+            thread = binding.thread;
             launched = true;
             start();
           } catch {

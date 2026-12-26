@@ -18,6 +18,7 @@ import type {
   Thread,
   ThreadMessage,
   VoiceThreadRequest,
+  VoiceTurnRequest,
 } from "../../ports/t3Backend.ts";
 
 /** T3's `defaultThreadEnvMode` values, in the companion's words. */
@@ -312,6 +313,48 @@ export function checkVoiceLaunch(answer: WireJson, expectedMode: string): string
   )
     throw new Error("T3 did not confirm a new voice thread with the requested permissions.");
   return answer.threadId;
+}
+
+// Only an opaque reference crosses the app protocol. The dedicated provider
+// consumes it once on the same live media connection, never on a new thread.
+export function voiceTurnCommand(input: VoiceTurnRequest, projection: WireJson) {
+  const thread = projection?.thread;
+  const provider = projection?.providerThreads?.find(
+    (row: WireJson) => row?.id === thread?.activeProviderThreadId,
+  );
+  if (
+    !/^[0-9a-f]{32}$/.test(input.nonce) ||
+    !/^[0-9a-f]{32}$/.test(input.requestId) ||
+    !input.codex ||
+    thread?.id !== input.threadId ||
+    thread.projectId !== input.projectId ||
+    thread.archivedAt !== null ||
+    thread.runtimeMode !== "full-access" ||
+    thread.interactionMode !== "default" ||
+    thread.providerInstanceId !== VOICE_PROVIDER ||
+    thread.modelSelection?.instanceId !== VOICE_PROVIDER ||
+    !thread.activeProviderThreadId ||
+    provider?.appThreadId !== input.threadId ||
+    provider.providerInstanceId !== VOICE_PROVIDER ||
+    provider.driver !== "codex" ||
+    provider.nativeThreadRef?.nativeId !== input.codex ||
+    provider.status !== "idle" ||
+    !Array.isArray(projection.runs) ||
+    projection.runs.some(
+      (run: WireJson) => run.status === "queued" || LIVE_RUN_STATUSES.has(run.status),
+    ) ||
+    !Array.isArray(projection.runtimeRequests) ||
+    projection.runtimeRequests.some((request: WireJson) => request.status === "pending")
+  )
+    throw new Error("Cannot safely start a voice turn.");
+  const id = `voice-work-${input.nonce}-${input.requestId}`;
+  return toMessageDispatch({
+    threadId: input.threadId,
+    commandId: id,
+    messageId: id,
+    mode: "queue",
+    text: `T3VOICE-WORK:${input.nonce}:${input.requestId}`,
+  });
 }
 
 export function toLaunchThreadInput(request: LaunchThreadRequest): WireJson {

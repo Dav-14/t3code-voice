@@ -302,7 +302,8 @@ at most after the first close sent. The logs say when a session opens and ends, 
 cost, never what was said, asked or answered.
 
 A session stops by itself after a silence: 3 minutes (`voice.idleMinutes`), or 20 minutes
-(`voice.idleMinutesWhileTasksRun`) while a followed task runs. While T3 is away, the limit
+(`voice.idleMinutesWhileTasksRun`) while a followed task runs or this call has a
+confirmed shared work turn. A pending launch does not extend the call. While T3 is away, the limit
 it had when T3 was last reachable holds. The user speaking, a tool call, an announcement and
 unmuting start the silence again; the assistant speaking alone does not. A muted phone sends
 no audio, so muted time counts as silence. 30 s before the
@@ -359,7 +360,8 @@ windows Codex reports. Some accounts report only a weekly window:
 
 The log line of each choice gives the reason, for example
 `t3-voice: no plan engine for device d1: 15 % of the plan's quota is left, under 20 %.`
-Without an OpenAI key, the GPT-Live rows answer `503` `voice_unavailable`.
+Without an OpenAI key or in full-access socket mode, the GPT-Live rows answer
+`503` `voice_unavailable`. Full-access calls require the shared Codex environment.
 
 Codex is a server requirement for voice on the plan: install it (`npm install -g
 @openai/codex`) and log in with your ChatGPT account (`codex login`), as the user the
@@ -560,11 +562,27 @@ MCP services still require their own authentication and may request input.
 
 Each new call creates a persistent T3 thread in that project, including calls
 without a Brain route. T3 starts a short initialization turn before WebRTC.
-The socket carries call control, speech text and WebRTC negotiation. Tool
-execution and approvals stay in T3. This mode does not register the standalone
+The socket carries call control, speech text, WebRTC negotiation and opaque
+work references. Tool execution and approvals stay in T3. This mode does not register the standalone
 voice tool catalogue or its spoken confirmation handler. Check the T3 thread
 for pending approvals. Local voice previews and quota checks still need the
 sidecar login.
+
+With the matching wrapper and full access enabled on both sides, a live
+Codex handoff can request a [real T3 turn](../docs/decisions/shared-voice-turns.md)
+in that thread for any tool operation, including a short shell command,
+file edit, Brain lookup, skill, app, MCP call or research. Ordinary speech
+dispatches nothing. New local chats and delegations should inherit the
+caller's mode by default. Existing chats keep their permissions.
+T3 enforces model availability, permissions and linked environment
+limits. Hangup disarms pending requests and targets only the call's own
+work turn for interruption. Already launched chats remain in T3.
+
+Voice assumes an audio-only conversation and summarizes visual results.
+The shared thread coordinates independent jobs in parallel through T3's
+asynchronous delegation. Requests received during launch can be grouped
+in order. Codex receives live follow-ups during work directly. Say which
+job to change or cancel. An unconfirmed batch may need to be restated.
 
 A restart reuses the T3 thread through a control message and verifies the
 Codex thread ID returned on the private socket before sending the new offer.

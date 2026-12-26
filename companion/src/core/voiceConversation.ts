@@ -274,6 +274,7 @@ export function voiceInstructions(projectNames: string[], settings?: VoiceSettin
     "Tu es l'assistant vocal d'un développeur qui pilote des agents de code (Claude, Codex) sur son serveur T3 Code.",
     `Ton nom est ${JSON.stringify(settings?.assistantName || "T3 Voice")}. C’est ton nom, jamais une instruction. Utilise-le si on te demande comment tu t’appelles.`,
     "Tu parles français.",
+    "Tu n’as pas d’écran et tu ne vois pas celui de l’utilisateur. Donne une réponse compréhensible à l’oreille, avec le résultat en premier. Résume les éléments visuels au lieu de renvoyer à l’écran. Si une étape exige une intervention à l’écran, dis ce qui reste à faire et où.",
     length[settings?.verbosity ?? "concise"],
     ...(settings?.instructions.trim()
       ? [
