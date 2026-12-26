@@ -227,10 +227,10 @@ export class WebSocketT3Backend implements T3Backend {
     throw new Error("T3 did not confirm voice provider registration.");
   }
 
-  async launchVoiceThread(input: VoiceThreadRequest): Promise<void> {
+  async launchVoiceThread(input: VoiceThreadRequest): Promise<string> {
     const payload = toVoiceThreadInput(input, this.options.voiceFullAccess === true);
     await this.ensureVoiceProvider();
-    checkVoiceLaunch(
+    return checkVoiceLaunch(
       await this.command(METHODS.launchThread, payload, "the voice thread"),
       payload.runtimeMode,
     );

@@ -374,7 +374,11 @@ export class VoiceSessionManager implements VoiceSessions {
 
   sessionState(deviceId: string, sessionId: string): "active" | "inactive" | "restarting" {
     if (this.stopping) return "restarting";
-    return this.byDevice.get(deviceId)?.id === sessionId ? "active" : "inactive";
+    if (this.byDevice.get(deviceId)?.id === sessionId) return "active";
+    const quota = this.options.plan?.quota;
+    if (quota?.readyForRecovery && (!this.options.shell() || !quota.readyForRecovery()))
+      return "restarting";
+    return "inactive";
   }
 
   handleEvent(deviceId: string, sessionId: string, event: SessionEvent): boolean {
@@ -413,7 +417,7 @@ export class VoiceSessionManager implements VoiceSessions {
       return { status: "unavailable" };
     }
     // Check inside the device queue so a late reconnect cannot evict a newer call.
-    if (request.recovery && (this.byDevice.has(deviceId) || this.previews.has(deviceId)))
+    if (request.recoverFrom && (this.byDevice.has(deviceId) || this.previews.has(deviceId)))
       return { status: "busy" };
     // One session per device: a new start (after an app crash, say) replaces the old one,
     // which would otherwise keep costing until it ends on its own.
@@ -426,6 +430,7 @@ export class VoiceSessionManager implements VoiceSessions {
       request.timeZone !== null && isTimeZone(request.timeZone)
         ? request.timeZone
         : serverTimeZone();
+    const id = randomSecret(16);
     const voiceRequest = {
       sdpOffer: request.sdpOffer,
       instructions: voiceInstructions(this.projectNames(), request.settings),
@@ -444,13 +449,25 @@ export class VoiceSessionManager implements VoiceSessions {
 
     // The engine is picked once, here: an open session stays on its engine.
     let chosen: { engine: VoiceEngine; engineSession: VoiceSession } | null = null;
+    const quotaStart = this.options.clock.now();
+    let quotaMs = 0;
     if (plan !== undefined && (await this.planAllows(deviceId, plan))) {
+      quotaMs = this.options.clock.now() - quotaStart;
       try {
+        const previous =
+          request.recoverFrom && request.archiveVoice
+            ? this.transcript(deviceId, request.recoverFrom)
+            : undefined;
         chosen = {
           engine: plan.engine,
           engineSession: await plan.engine.openSession(
             {
               ...voiceRequest,
+              ...(previous?.bothSpeakers &&
+                previous.status === "incomplete" && {
+                  previousSpeech: Array.from(previous.text).slice(-4096).join(""),
+                }),
+              continuity: { deviceId, sessionId: id, recoverFrom: request.recoverFrom },
               skillsDirectory: request.skillsDirectory,
               ...(request.archiveVoice && { archiveVoice: true }),
             },
@@ -464,7 +481,7 @@ export class VoiceSessionManager implements VoiceSessions {
       }
     }
     if (chosen === null) {
-      if (apiEngine === null) return { status: "unavailable" };
+      if (apiEngine === null || (request.recoverFrom && plan)) return { status: "unavailable" };
       if (this.spentToday() >= this.options.limits.dailyBudgetUsd) {
         this.options.log(
           `t3-voice: the daily voice budget is reached; no session for ${deviceId}.`,
@@ -484,7 +501,6 @@ export class VoiceSessionManager implements VoiceSessions {
       }
     }
     const { engine, engineSession } = chosen;
-    const id = randomSecret(16);
     const openedAt = this.options.clock.now();
     const opened: ActiveSession = {
       exportTarget: engineSession.archivesConversation ? undefined : request.exportTarget,
@@ -520,7 +536,14 @@ export class VoiceSessionManager implements VoiceSessions {
       timeZone,
     });
     this.saveUsage(opened);
-    this.options.log(`t3-voice: voice session opened for device ${deviceId} on ${engine.model}.`);
+    if (engineSession.startup) {
+      const { providerMs, negotiationMs } = engineSession.startup;
+      this.options.log(
+        `t3-voice: voice session opened mode=${request.recoverFrom ? "resume" : "new"} quotaMs=${quotaMs} providerMs=${providerMs} negotiationMs=${negotiationMs}`,
+      );
+    } else {
+      this.options.log(`t3-voice: voice session opened for device ${deviceId} on ${engine.model}.`);
+    }
     this.watchRevocations();
     this.watchLimits();
     return { status: "opened", sessionId: opened.id, sdpAnswer: engineSession.sdpAnswer };

@@ -45,6 +45,7 @@ function fixture(t: TestContext, launch: (path: string) => Promise<void>, fullAc
       const path = join(directory, `${nonce}.sock`);
       assert.equal(statSync(path).mode & 0o777, 0o666);
       await launch(path);
+      return "thread";
     },
   });
   t.after(() => {
@@ -61,14 +62,14 @@ function fixture(t: TestContext, launch: (path: string) => Promise<void>, fullAc
   };
 }
 
-async function connect(t: TestContext, path: string) {
+async function connect(t: TestContext, path: string, codex?: string) {
   const socket = createConnection(path);
   t.after(() => {
     socket.destroy();
   });
   const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
   await once(socket, "connect");
-  socket.write('{"type":"ready"}\n');
+  socket.write(`${JSON.stringify({ type: "ready", codex })}\n`);
   return {
     socket,
     read: async () => {
@@ -112,6 +113,7 @@ test("a single dedicated connection carries the offer, both voices and the close
   let peer!: Awaited<ReturnType<typeof connect>>;
   const started = onceSignal();
   const connection = fixture(t, async (path) => {
+    connection.clock.advance(1200);
     peer = await connect(t, path);
     started.resolve();
   });
@@ -125,11 +127,13 @@ test("a single dedicated connection carries the offer, both voices and the close
   assert.match(start.prompt, /T3 Voice/);
   assert.doesNotMatch(start.prompt, /list_mcp_servers|start_task|private-project/);
   assert.deepEqual(readdirSync(connection.directory), []);
+  connection.clock.advance(350);
   peer.socket.write(
     '{"type":"sdp","sdp":"v=0 answer"}\n{"type":"speech","speaker":"user","text":"Bon',
   );
   peer.socket.write('jour"}\n{"type":"speech","speaker":"assistant","text":"Salut"}\n');
   const session = await opening;
+  assert.deepEqual(session.startup, { providerMs: 1200, negotiationMs: 350 });
   assert.equal(session.sdpAnswer, "v=0 answer");
   assert.equal(session.archivesConversation, true);
   session.speak("Une nouvelle");
@@ -282,4 +286,60 @@ test("forced shutdown flags the call as incomplete on the archive socket", async
   assert.deepEqual(await peer.read(), { type: "stop", incomplete: true });
   peer.socket.end('{"type":"closed","reason":"closed"}\n');
   await closed;
+});
+
+test("the replacement socket must confirm the same Codex thread before receiving history", async (t) => {
+  const { directory, local, clock } = fixture(t, async () => {});
+  const codex = "12345678-1234-1234-1234-123456789012";
+  let calls = 0;
+  let peer!: Awaited<ReturnType<typeof connect>>;
+  let started = onceSignal();
+  const engine = () =>
+    new SharedVoiceEngine({
+      directory,
+      continuityDirectory: directory,
+      local,
+      clock,
+      fullAccess: true,
+      async launch(_input, nonce, binding) {
+        calls++;
+        if (calls === 1) assert.equal(binding, undefined);
+        else assert.deepEqual(binding, { thread: "original", codex });
+        peer = await connect(
+          t,
+          join(directory, `${nonce}.sock`),
+          calls === 3 ? codex.replace("1", "2") : codex,
+        );
+        started.resolve();
+        return "original";
+      },
+    });
+  const open = (sessionId: string, recoverFrom?: string) =>
+    engine().openSession(
+      {
+        ...request,
+        continuity: { deviceId: "phone", sessionId, recoverFrom },
+        previousSpeech: "previous",
+      },
+      () => {},
+    );
+  for (const [id, old] of [
+    ["one", undefined],
+    ["two", "one"],
+  ] as const) {
+    started = onceSignal();
+    const opening = open(id, old);
+    await started.promise;
+    const start = await peer.read();
+    assert.equal(start.history, old ? "previous" : undefined);
+    peer.socket.write('{"type":"sdp","sdp":"v=0 answer"}\n');
+    const session = await opening;
+    const closed = session.close(true);
+    assert.deepEqual(await peer.read(), { type: "stop", incomplete: true });
+    peer.socket.end('{"type":"closed","reason":"closed"}\n');
+    await closed;
+  }
+  await assert.rejects(open("three", "two"), VoiceEngineError);
+  await assert.rejects(open("four", "two"), VoiceEngineError);
+  assert.equal(calls, 3);
 });

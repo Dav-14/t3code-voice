@@ -11,6 +11,8 @@ export interface PlanQuotaReading {
 }
 
 export interface PlanQuota {
+  /** Shared Voice startup probe. Never wait for a process on a heartbeat. */
+  readyForRecovery?(): boolean;
   /** Throws PlanQuotaError when the quota cannot be read. */
   read(): Promise<PlanQuotaReading>;
 }

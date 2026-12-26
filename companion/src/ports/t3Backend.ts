@@ -226,7 +226,7 @@ export interface T3Backend {
    */
   readThread(threadId: string, options?: ReadThreadOptions): Promise<ThreadPage>;
   /** A fresh T3-managed thread dedicated to one voice call. */
-  launchVoiceThread?(input: VoiceThreadRequest): Promise<void>;
+  launchVoiceThread?(input: VoiceThreadRequest): Promise<string>;
   launchThread(request: LaunchThreadRequest): Promise<{ threadId: string }>;
   sendMessage(request: SendMessageRequest): Promise<void>;
   /**

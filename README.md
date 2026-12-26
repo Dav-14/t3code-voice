@@ -31,7 +31,8 @@ With the shared socket, T3 controls permissions. In full-access mode,
 explicit requests skip the extra spoken confirmation. T3 and MCP policies
 still apply. Voice never collects passwords.
 
-After a companion restart, iOS can open a fresh session without replaying
+After a companion restart, compatible iOS clients can reconnect to the same
+T3 and Codex thread through the shared provider without replaying
 commands. On iOS, Windows and macOS, eligible calls can use the device's
 speech text to fill gaps in saved Voice history. This does not update Brain.
 While a session is open, it announces updates to tasks you follow.

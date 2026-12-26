@@ -30,6 +30,7 @@ function quota(lowestRemainingPercent: number | null, limitReached = false): Pla
 function setup({
   reading = quota(80) as PlanQuotaReading | "unreadable",
   withApiEngine = true,
+  connected = (): boolean => true,
   usage = [] as UsageRecord[],
 } = {}) {
   const clock = new FakeClock();
@@ -61,7 +62,7 @@ function setup({
       quota: planQuota,
       minPercentLeft: 20,
     },
-    shell: () => shell,
+    shell: () => (connected() ? shell : null),
     tasks: unusedVoiceTasks(clock),
     announcements,
     registry,
@@ -457,4 +458,20 @@ test("legacy calls never checkpoint and failed checkpoint writes do not end a ca
   assert.equal(sessions.transcript("d1", result.sessionId)?.text, "Vous · Bonjour");
   assert.doesNotMatch(logs.join(" "), /private diagnostic|Bonjour/);
   await sessions.closeAll();
+});
+
+test("recovery waits for T3 and Codex without blocking an active call", async () => {
+  let connected = true;
+  const { sessions, open, planQuota } = setup({ connected: () => connected });
+  const result = await open();
+  assert.equal(result.status, "opened");
+  let ready = false;
+  Object.assign(planQuota, { readyForRecovery: () => ready });
+  assert.equal(sessions.sessionState("d1", result.sessionId), "active");
+  assert.equal(sessions.sessionState("d1", "previous"), "restarting");
+  connected = false;
+  ready = true;
+  assert.equal(sessions.sessionState("d1", "previous"), "restarting");
+  connected = true;
+  assert.equal(sessions.sessionState("d1", "previous"), "inactive");
 });

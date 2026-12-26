@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { runCli } from "./adapters/cli/cli.ts";
 import { startCodexAppServer } from "./adapters/codex-live/appServer.ts";
 import { CodexLiveEngine } from "./adapters/codex-live/codexLiveEngine.ts";
-import { CodexPlanQuota } from "./adapters/codex-live/codexPlanQuota.ts";
+import { CodexPlanQuota, SharedQuotaProbe } from "./adapters/codex-live/codexPlanQuota.ts";
 import { DEFAULT_CODEX_VERSIONS } from "./adapters/codex-live/compatibility.ts";
 import { SharedVoiceEngine } from "./adapters/codex-live/sharedVoice.ts";
 import { voiceReviewQueue } from "./adapters/codex-live/voiceReview.ts";
@@ -91,6 +91,7 @@ process.exitCode = await runCli(process.argv.slice(2), {
         "Shared voice requires a socket directory, project and server-managed routing.",
       );
     }
+    const quota = new CodexPlanQuota(appServer);
     return {
       engine:
         directory && project
@@ -99,10 +100,14 @@ process.exitCode = await runCli(process.argv.slice(2), {
               fullAccess: socketFullAccess,
               local,
               clock: systemClock,
-              launch: (request, nonce) => launch(project, request, nonce),
+              continuityDirectory: configDir,
+              launch: (request, nonce, resume) => launch(project, request, nonce, resume),
             })
           : local,
-      quota: new CodexPlanQuota(appServer),
+      quota:
+        directory && project
+          ? new SharedQuotaProbe(quota, () => systemClock.now(), console.error)
+          : quota,
     };
   },
   summarizer: ({ apiKey, model }) =>

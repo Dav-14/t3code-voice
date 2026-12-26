@@ -301,7 +301,7 @@ export function toVoiceThreadInput(input: VoiceThreadRequest, fullAccess: boolea
   };
 }
 
-export function checkVoiceLaunch(answer: WireJson, expectedMode: string): void {
+export function checkVoiceLaunch(answer: WireJson, expectedMode: string): string {
   const thread = answer?.projection?.thread;
   if (
     typeof answer?.threadId !== "string" ||
@@ -311,6 +311,7 @@ export function checkVoiceLaunch(answer: WireJson, expectedMode: string): void {
     thread.modelSelection?.instanceId !== VOICE_PROVIDER
   )
     throw new Error("T3 did not confirm a new voice thread with the requested permissions.");
+  return answer.threadId;
 }
 
 export function toLaunchThreadInput(request: LaunchThreadRequest): WireJson {

@@ -51,12 +51,13 @@ export const ANSWER_TIMEOUT_MS = 10_000;
 export async function startPinnedCodex(
   options: CodexAppServerOptions,
   skillsDirectory?: string,
+  initializeTimeoutMs = ANSWER_TIMEOUT_MS,
 ): Promise<CodexRpc> {
   const rpc = options.startAppServer(skillsDirectory);
   try {
     const initialized = await withTimeout(
       options.clock,
-      ANSWER_TIMEOUT_MS,
+      initializeTimeoutMs,
       rpc.request("initialize", {
         clientInfo: { name: "t3-voice", title: null, version: "0.1.0" },
         capabilities: { experimentalApi: true, requestAttestation: false },
@@ -74,6 +75,8 @@ export async function startPinnedCodex(
   }
 }
 
+export class CodexTimeoutError extends Error {}
+
 /** Rejects with `message` when `promise` takes longer than `timeoutMs`. */
 export async function withTimeout<T>(
   clock: Clock,
@@ -83,7 +86,7 @@ export async function withTimeout<T>(
 ) {
   let cancel = () => {};
   const timeout = new Promise<never>((_resolve, reject) => {
-    cancel = clock.schedule(timeoutMs, () => reject(new Error(message)));
+    cancel = clock.schedule(timeoutMs, () => reject(new CodexTimeoutError(message)));
   });
   try {
     return await Promise.race([promise, timeout]);
