@@ -77,6 +77,8 @@ interface Preview {
 interface ActiveSession {
   exportTarget?: OpenSessionRequest["exportTarget"];
   transcript: string;
+  cancelCheckpoint?: () => void;
+  closing?: boolean;
   includeBothSpeakers: boolean;
   lastSpeaker?: "user" | "assistant";
   truncated: boolean;
@@ -165,6 +167,11 @@ export class VoiceSessionManager implements VoiceSessions {
 
   constructor(options: VoiceSessionManagerOptions) {
     this.options = options;
+    try {
+      options.registry.recoverTranscripts();
+    } catch {
+      options.log("t3-voice: could not recover incomplete voice history.");
+    }
     this.schedulePurge();
     if (options.repositories && !options.repositories.managedByServer) {
       this.outbox = new TranscriptOutbox({
@@ -467,33 +474,54 @@ export class VoiceSessionManager implements VoiceSessions {
   }
 
   private async end(session: ActiveSession) {
-    this.forget(session);
-    await session.engineSession.close();
+    session.closing = true;
+    try {
+      // The socket may still flush the last words before acknowledging hang-up.
+      await session.engineSession.close(this.stopping);
+      this.forget(session);
+    } catch (error) {
+      this.forget(session, true);
+      throw error;
+    }
   }
 
-  private forget(session: ActiveSession) {
+  private forget(session: ActiveSession, failed = false) {
     session.cancelEnd?.();
     this.options.announcements.closeSession(session.id);
     session.confirmations.close();
     // Explicit close and the engine's close notification can both reach this point.
     if (this.byDevice.get(session.deviceId) !== session) return;
     this.byDevice.delete(session.deviceId);
-    const text = scrubSecrets(session.transcript.trim());
+    session.cancelCheckpoint?.();
+    this.persistTranscript(session, false, failed || this.stopping);
     session.transcript = "";
+  }
+
+  private checkpoint(session: ActiveSession) {
+    if (!session.includeBothSpeakers || session.cancelCheckpoint) return;
+    // Throttle rather than debounce so continuous speech is also recoverable.
+    session.cancelCheckpoint = this.options.clock.schedule(1000, () => {
+      delete session.cancelCheckpoint;
+      if (this.byDevice.get(session.deviceId) === session)
+        this.persistTranscript(session, true, true);
+    });
+  }
+
+  private persistTranscript(session: ActiveSession, checkpoint: boolean, incomplete: boolean) {
+    const text = scrubSecrets(session.transcript.trim());
     if (!text || this.options.clock.now() - session.openedAt >= RETENTION_MS) return;
     try {
-      this.options.registry.saveTranscript(
-        session.deviceId,
-        {
-          id: session.id,
-          startedAt: new Date(session.openedAt).toISOString(),
-          ...(session.includeBothSpeakers && { bothSpeakers: true as const }),
-          // Redaction can lengthen the text.
-          text: text.slice(0, MAX_TRANSCRIPT_LENGTH).replace(/[\uD800-\uDBFF]$/, ""),
-          truncated: session.truncated || text.length > MAX_TRANSCRIPT_LENGTH,
-        },
-        session.exportTarget,
-      );
+      const record = {
+        id: session.id,
+        ...(incomplete && session.includeBothSpeakers && { status: "incomplete" as const }),
+        startedAt: new Date(session.openedAt).toISOString(),
+        ...(session.includeBothSpeakers && { bothSpeakers: true as const }),
+        // Redaction can lengthen the text.
+        text: text.slice(0, MAX_TRANSCRIPT_LENGTH).replace(/[\uD800-\uDBFF]$/, ""),
+        truncated: session.truncated || text.length > MAX_TRANSCRIPT_LENGTH,
+      };
+      if (checkpoint) return this.options.registry.checkpointTranscript(session.deviceId, record);
+      this.options.registry.saveTranscript(session.deviceId, record, session.exportTarget);
       if (session.exportTarget) this.outbox?.wake();
     } catch {
       // A history write must never keep the engine running or skip the usage record.
@@ -689,7 +717,7 @@ export class VoiceSessionManager implements VoiceSessions {
 
   private onEvent(session: ActiveSession, event: VoiceEvent) {
     if (event.type === "closed") {
-      this.forget(session);
+      this.forget(session, event.reason === "failed");
       this.saveUsage(session);
       const { minutes, estimatedCostUsd } = usageOf(session, this.options.clock.now());
       const budget = this.options.limits.dailyBudgetUsd;
@@ -702,6 +730,11 @@ export class VoiceSessionManager implements VoiceSessions {
       );
       return;
     }
+    if (
+      this.byDevice.get(session.deviceId) !== session ||
+      (session.closing && event.type !== "speech")
+    )
+      return;
     if (event.type === "speech") {
       // The assistant speaking alone, its own warnings included, does not show the user is
       // there. A muted phone sends no audio, so a user transcript means the user speaks.
@@ -724,6 +757,7 @@ export class VoiceSessionManager implements VoiceSessions {
         const room = MAX_TRANSCRIPT_LENGTH - session.transcript.length;
         session.transcript += part.slice(0, room);
         if (part.length > room) session.truncated = true;
+        this.checkpoint(session);
       }
       if (event.text || event.speaker === "user") session.lastSpeaker = event.speaker;
       this.options.announcements.heardSpeech(session.id);

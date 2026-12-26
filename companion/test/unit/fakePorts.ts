@@ -419,6 +419,7 @@ export class InMemoryTaskRegistry implements TaskRegistry {
   summaryOf(threadId: string, eventKey: string) {
     return this.summaries.get(`${threadId}|${eventKey}`) ?? null;
   }
+  private checkpoints = new Map<string, { deviceId: string; transcript: AssistantTranscript }>();
   private history = new Map<string, AssistantTranscript[]>();
   private jobs = new Map<string, ExportJob>();
   private targets = new Map<string, ExportTarget>();
@@ -438,7 +439,28 @@ export class InMemoryTaskRegistry implements TaskRegistry {
     if (retryAt === null) this.jobs.delete(id);
     else this.jobs.set(id, { ...job, due: retryAt, attempts: job.attempts + 1 });
   }
+  checkpointTranscript(deviceId: string, transcript: AssistantTranscript) {
+    if (!transcript.bothSpeakers) throw new Error("Only two-speaker history can be checkpointed");
+    const prior = this.checkpoints.get(transcript.id);
+    if (
+      prior &&
+      (prior.deviceId !== deviceId || prior.transcript.startedAt !== transcript.startedAt)
+    )
+      return;
+    if (!this.transcript(deviceId, transcript.id))
+      this.checkpoints.set(transcript.id, { deviceId, transcript: { ...transcript } });
+  }
+  recoverTranscripts() {
+    for (const { deviceId, transcript } of this.checkpoints.values()) {
+      this.saveTranscript(deviceId, { ...transcript, status: "incomplete" });
+    }
+    this.checkpoints.clear();
+  }
   saveTranscript(deviceId: string, transcript: AssistantTranscript, target?: ExportTarget) {
+    if (target && (transcript.bothSpeakers || transcript.status))
+      throw new Error("Cannot export private history");
+    if (this.checkpoints.get(transcript.id)?.deviceId === deviceId)
+      this.checkpoints.delete(transcript.id);
     if (this.transcript(deviceId, transcript.id)) return;
     if (target) {
       this.targets.set(transcript.id, target);
@@ -448,7 +470,8 @@ export class InMemoryTaskRegistry implements TaskRegistry {
     this.history.set(deviceId, [transcript, ...records].slice(0, 100));
   }
   transcripts(deviceId: string) {
-    return (this.history.get(deviceId) ?? []).map(({ id, startedAt, truncated }) => ({
+    return (this.history.get(deviceId) ?? []).map(({ id, startedAt, truncated, status }) => ({
+      ...(status && { status }),
       id,
       startedAt,
       truncated,
@@ -458,12 +481,15 @@ export class InMemoryTaskRegistry implements TaskRegistry {
     return this.history.get(deviceId)?.find((record) => record.id === id) ?? null;
   }
   deleteTranscript(deviceId: string, id: string) {
+    if (this.checkpoints.get(id)?.deviceId === deviceId) this.checkpoints.delete(id);
     const records = this.history.get(deviceId) ?? [];
     const kept = records.filter((record) => record.id !== id);
     this.history.set(deviceId, kept);
     return kept.length < records.length;
   }
   purgeTranscripts(cutoff: string) {
+    for (const [id, { transcript }] of this.checkpoints)
+      if (transcript.startedAt <= cutoff) this.checkpoints.delete(id);
     for (const [device, records] of this.history)
       this.history.set(
         device,

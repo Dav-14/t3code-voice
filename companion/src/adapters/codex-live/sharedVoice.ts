@@ -107,11 +107,11 @@ export class SharedVoiceEngine implements VoiceEngine {
           archive: request.archiveVoice === true,
         });
       }
-      function close() {
+      function close(incomplete = false) {
         if (state === "live") {
           state = "stopping";
           cancel = clock.schedule(STOP_MS, fail);
-          send({ type: "stop" });
+          send({ type: "stop", ...(incomplete && { incomplete: true }) });
         }
         return completion;
       }

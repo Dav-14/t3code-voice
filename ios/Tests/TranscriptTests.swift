@@ -15,6 +15,13 @@ final class TranscriptTests: XCTestCase {
             .makeTranscriptHistory()
     }
 
+    func testInterruptedCallIsMarkedEvenWhenWithinLengthLimit() throws {
+        let data = Data(#"{"id":"s_2","startedAt":"2026-12-25T10:00:00.000Z","truncated":false,"status":"incomplete"}"#.utf8)
+        let entry = try JSONDecoder().decode(TranscriptEntry.self, from: data)
+        XCTAssertTrue(entry.incomplete)
+        XCTAssertFalse(entry.truncated)
+    }
+
     func testListLoadsTextOnlyOnDemandAndDeletionUsesTheRotatedToken() async throws {
         let history = history()
         transport.responses = [
@@ -26,6 +33,7 @@ final class TranscriptTests: XCTestCase {
         await history.load()
         let entry = try XCTUnwrap(history.entries?.first)
         XCTAssertTrue(entry.truncated)
+        XCTAssertFalse(entry.incomplete)
         XCTAssertNotNil(entry.date)
         XCTAssertEqual(transport.requests.count, 1)
         let detail = try await history.detail(for: entry)

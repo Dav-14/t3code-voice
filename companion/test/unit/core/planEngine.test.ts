@@ -370,3 +370,88 @@ test("API fallback keeps history without publishing a partial sidecar transcript
   );
   assert.equal(registry.exportTarget("d1", result.sessionId), null);
 });
+
+test("continuous opted-in speech checkpoints within a second and includes the tail on hang-up", async () => {
+  const { sessions, planEngine, registry, clock } = setup();
+  const result = await sessions.open("d1", {
+    sdpOffer: "offer",
+    timeZone: null,
+    archiveVoice: true,
+  });
+  assert.equal(result.status, "opened");
+  const snapshots: string[] = [];
+  const save = registry.checkpointTranscript.bind(registry);
+  registry.checkpointTranscript = (device, record) => {
+    snapshots.push(record.text);
+    save(device, record);
+  };
+  const call = planEngine.last;
+  call.emit({ type: "speech", speaker: "user", text: "Bonjour" });
+  clock.advance(999);
+  call.emit({ type: "speech", speaker: "assistant", text: "Bearer secretValue" });
+  assert.equal(snapshots.length, 0);
+  clock.advance(1);
+  assert.deepEqual(snapshots, ["Vous · Bonjour\n\nAssistant · Bearer [redacted]"]);
+  assert.deepEqual(sessions.transcripts("d1"), []);
+  const close = call.close;
+  call.close = async () => {
+    call.emit({ type: "speech", speaker: "user", text: "Merci" });
+    await close();
+  };
+  await sessions.close("d1", result.sessionId);
+  clock.advance(1000);
+  assert.equal(snapshots.length, 1);
+  assert.match(registry.transcript("d1", result.sessionId)?.text ?? "", /Merci$/);
+  assert.equal(registry.transcript("d1", result.sessionId)?.status, undefined);
+  await sessions.closeAll();
+  assert.equal(clock.pendingTimers(), 0);
+});
+
+test("engine failure and forced shutdown retain both speakers as incomplete even before the first tick", async () => {
+  for (const forced of [true, false]) {
+    const { sessions, planEngine, registry } = setup();
+    const result = await sessions.open("d1", {
+      sdpOffer: "offer",
+      timeZone: null,
+      archiveVoice: true,
+    });
+    assert.equal(result.status, "opened");
+    planEngine.last.emit({ type: "speech", speaker: "user", text: "Question" });
+    planEngine.last.emit({ type: "speech", speaker: "assistant", text: "Réponse" });
+    if (forced) await sessions.closeAll();
+    else planEngine.last.emit({ type: "closed", reason: "failed" });
+    assert.equal(sessions.transcripts("d1")[0]?.status, "incomplete");
+    const detail = sessions.transcript("d1", result.sessionId);
+    assert.equal(detail?.status, "incomplete");
+    assert.equal(detail?.truncated, false);
+    assert.equal(detail?.text, "Vous · Question\n\nAssistant · Réponse");
+    assert.equal(registry.nextExport(), null);
+    await sessions.closeAll();
+  }
+});
+
+test("legacy calls never checkpoint and failed checkpoint writes do not end a call", async () => {
+  const { sessions, clock, registry, planEngine, logs, open } = setup();
+  let writes = 0;
+  registry.checkpointTranscript = () => {
+    writes++;
+    throw new Error("private diagnostic");
+  };
+  await open();
+  planEngine.last.emit({ type: "speech", speaker: "assistant", text: "reply" });
+  clock.advance(1000);
+  assert.equal(writes, 0);
+  const result = await sessions.open("d1", {
+    sdpOffer: "offer",
+    timeZone: null,
+    archiveVoice: true,
+  });
+  assert.equal(result.status, "opened");
+  planEngine.last.emit({ type: "speech", speaker: "user", text: "Bonjour" });
+  clock.advance(1000);
+  assert.equal(writes, 1);
+  await sessions.close("d1", result.sessionId);
+  assert.equal(sessions.transcript("d1", result.sessionId)?.text, "Vous · Bonjour");
+  assert.doesNotMatch(logs.join(" "), /private diagnostic|Bonjour/);
+  await sessions.closeAll();
+});

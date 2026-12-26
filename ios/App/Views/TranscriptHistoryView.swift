@@ -40,6 +40,9 @@ struct TranscriptHistoryView: View {
                                 Label {
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(entry.title)
+                                        if entry.incomplete {
+                                            Text("Incomplet").font(.caption).foregroundStyle(.orange)
+                                        }
                                         if entry.truncated {
                                             Text("Transcription partielle").font(.caption).foregroundStyle(.secondary)
                                         }
@@ -119,6 +122,11 @@ private struct TranscriptDetail: View {
         if let detail {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    if entry.incomplete {
+                        Label("Appel interrompu · Incomplet", systemImage: "exclamationmark.circle")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
                     if entry.truncated {
                         Label("Transcription partielle", systemImage: "info.circle")
                             .font(.footnote)

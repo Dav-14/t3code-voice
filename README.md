@@ -113,6 +113,9 @@ keeps up to 100 sessions per pairing for 30 days, without audio recordings.
 With the optional [sidecar review queue](companion/README.md#sidecar-mode),
 an authorized server worker can publish both speakers' filtered words as one
 private Brain note per Codex call in `conversations/raw/`. API fallback calls stay in phone history only.
+After an interruption the companion recovers the latest saved two-speaker
+history as **Incomplet**. A configured socket archive can also retain filtered
+partial calls in Brain with `status: incomplete`. Only received text is recoverable.
 Deleting phone history leaves archives intact.
 
 ## Contributing
