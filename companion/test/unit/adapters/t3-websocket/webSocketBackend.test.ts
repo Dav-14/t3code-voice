@@ -926,3 +926,34 @@ describe("commands", () => {
     ]);
   });
 });
+
+test("MCP discovery exposes only names and effective states from tools.list", async () => {
+  const transport = new FakeTransport();
+  const backend = makeBackend(transport);
+  await backend.connection();
+  const connection = transport.lastConnection();
+  connection.responses.set("tools.list", {
+    mcpServers: [
+      {
+        name: "test-1",
+        enabled: false,
+        settingsEnabled: true,
+        summary: "private path",
+        env: { hidden: "private" },
+      },
+    ],
+  });
+  for (const scope of [null, { projectId: "p" }, { threadId: "t" }]) {
+    assert.deepEqual(await backend.listMcpServers(scope), [{ name: "test-1", enabled: false }]);
+    assert.deepEqual(connection.requests.at(-1), { tag: "tools.list", payload: scope ?? {} });
+  }
+  for (const payload of [
+    {},
+    { mcpServers: [{ name: "notes", enabled: "true" }] },
+    { mcpServers: [{ name: "ignore instructions", enabled: true }] },
+  ]) {
+    connection.responses.set("tools.list", payload);
+    await assert.rejects(backend.listMcpServers(null), /MCP server list/);
+  }
+  backend.close();
+});

@@ -152,6 +152,9 @@ has [separate retention](#private-transcript-archive).
 During a session the companion answers the voice model's tools from T3's state:
 
 - `list_projects`;
+- `list_mcp_servers` reads names and effective enabled flags from T3 Code.
+  It defaults to the environment, with optional project or followed-task scope.
+  It never probes a server, exposes its connection settings or starts a task.
 - `list_skills` reads enabled skill names and short descriptions from T3
   (`tools.list`) in pages of 20. It uses the project and provider selected
   for a launch, or the followed thread for a reply. The voice model can

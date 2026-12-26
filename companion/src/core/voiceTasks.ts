@@ -9,6 +9,7 @@
 import type { Clock } from "../ports/clock.ts";
 import type {
   LaunchWorkspace,
+  McpScope,
   ModelSelection,
   Project,
   Provider,
@@ -78,6 +79,41 @@ export class VoiceTasks {
   constructor(options: VoiceTasksOptions) {
     this.options = options;
     this.folderClaims = new FolderClaims(options.clock);
+  }
+
+  async listMcpServers(args: unknown): Promise<ToolResult> {
+    if (!args || typeof args !== "object" || Array.isArray(args))
+      return { error: "invalid_arguments" };
+    const input = args as Record<string, unknown>;
+    const project = nonEmptyText(input.project);
+    const task = nonEmptyText(input.task);
+    const folder = nonEmptyText(input.folder);
+    if (
+      Object.keys(input).some(
+        (key) => !["project", "folder", "task"].includes(key) || !nonEmptyText(input[key]),
+      ) ||
+      (project && task) ||
+      (folder && !project)
+    )
+      return { error: "invalid_arguments" };
+    const shell = this.options.shell();
+    if (!shell) return { error: "t3_unavailable" };
+    let scope: McpScope = null;
+    if (project) {
+      const match = findProject(shell, project, folder);
+      if (match.kind !== "found") return match.result;
+      scope = { projectId: match.project.id };
+    } else if (task) {
+      const match = this.findFollowed(task);
+      if (match.kind !== "found") return match.result;
+      scope = { threadId: match.task.threadId };
+    }
+    try {
+      const servers = await this.options.backend.listMcpServers(scope);
+      return { scope: task ? "task" : project ? "project" : "environment", servers };
+    } catch {
+      return { error: "mcp_catalog_unavailable" };
+    }
   }
 
   /** Read the effective catalog for the same project/model or followed task as the action. */

@@ -21,6 +21,8 @@ import type {
 import {
   type AgentSkill,
   type LaunchThreadRequest,
+  type McpScope,
+  type McpServerInfo,
   type Project,
   type ReadThreadOptions,
   type RepositoryInfo,
@@ -139,6 +141,13 @@ export class FakeT3Backend implements T3Backend {
   }
   async getConfig(): Promise<T3Config> {
     return this.config;
+  }
+  mcpServers: McpServerInfo[] | Error = [];
+  readonly mcpRequests: McpScope[] = [];
+  async listMcpServers(scope: McpScope) {
+    this.mcpRequests.push(scope);
+    if (this.mcpServers instanceof Error) throw this.mcpServers;
+    return this.mcpServers;
   }
   skills: AgentSkill[] | Error = [];
   readonly skillRequests: Array<{ projectId: string } | { threadId: string }> = [];

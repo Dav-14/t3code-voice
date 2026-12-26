@@ -191,7 +191,14 @@ export interface AgentSkill {
   providers: string[];
 }
 
+export type McpScope = { projectId: string } | { threadId: string } | null;
+export interface McpServerInfo {
+  name: string;
+  enabled: boolean;
+}
+
 export interface T3Backend {
+  listMcpServers(scope: McpScope): Promise<McpServerInfo[]>;
   serverInfo(): ServerInfo;
   listProjects(): Promise<Project[]>;
   getConfig(): Promise<T3Config>;
