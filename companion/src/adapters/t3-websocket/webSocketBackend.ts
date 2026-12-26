@@ -86,6 +86,7 @@ export interface WebSocketBackendOptions {
   transport: T3Transport;
   /** Integration fixtures use a wrapper under the disposable server root. */
   voiceProviderBinary?: string;
+  voiceFullAccess?: boolean;
   pin: T3Pin;
   /** Waits between reconnect attempts, in milliseconds. The last one repeats. */
   reconnectDelaysMs?: number[];
@@ -227,9 +228,12 @@ export class WebSocketT3Backend implements T3Backend {
   }
 
   async launchVoiceThread(input: VoiceThreadRequest): Promise<void> {
-    const payload = toVoiceThreadInput(input);
+    const payload = toVoiceThreadInput(input, this.options.voiceFullAccess === true);
     await this.ensureVoiceProvider();
-    checkVoiceLaunch(await this.command(METHODS.launchThread, payload, "the voice thread"));
+    checkVoiceLaunch(
+      await this.command(METHODS.launchThread, payload, "the voice thread"),
+      payload.runtimeMode,
+    );
   }
 
   async launchThread(request: LaunchThreadRequest): Promise<{ threadId: string }> {

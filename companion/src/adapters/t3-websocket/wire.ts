@@ -278,7 +278,7 @@ export function hasVoiceProvider(settings: WireJson, binaryPath: string): boolea
   return true;
 }
 
-export function toVoiceThreadInput(input: VoiceThreadRequest) {
+export function toVoiceThreadInput(input: VoiceThreadRequest, fullAccess: boolean) {
   if (!/^[0-9a-f]{32}$/.test(input.nonce)) throw new Error("Invalid voice call identifier.");
   return {
     commandId: `voice-${input.nonce}`,
@@ -291,7 +291,7 @@ export function toVoiceThreadInput(input: VoiceThreadRequest) {
       model: input.model,
       options: { reasoningEffort: input.effort },
     },
-    runtimeMode: "approval-required",
+    runtimeMode: fullAccess ? "full-access" : "approval-required",
     interactionMode: "default",
     workspaceStrategy: { type: "root" },
     initialMessage: {
@@ -301,16 +301,16 @@ export function toVoiceThreadInput(input: VoiceThreadRequest) {
   };
 }
 
-export function checkVoiceLaunch(answer: WireJson): void {
+export function checkVoiceLaunch(answer: WireJson, expectedMode: string): void {
   const thread = answer?.projection?.thread;
   if (
     typeof answer?.threadId !== "string" ||
     !answer.threadId ||
     answer.resumed !== false ||
-    thread?.runtimeMode !== "approval-required" ||
+    thread?.runtimeMode !== expectedMode ||
     thread.modelSelection?.instanceId !== VOICE_PROVIDER
   )
-    throw new Error("T3 did not confirm a new approval-required voice thread.");
+    throw new Error("T3 did not confirm a new voice thread with the requested permissions.");
 }
 
 export function toLaunchThreadInput(request: LaunchThreadRequest): WireJson {

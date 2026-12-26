@@ -27,8 +27,9 @@ from Siri, the Action Button or Control Center.
 > « Préviens-moi quand cette tâche est terminée. »
 
 The standalone engine asks for spoken confirmation before sensitive actions.
-With the shared socket, check T3 Code for permission requests. A spoken
-answer cannot approve a pending T3 request.
+With the shared socket, T3 controls permissions. In full-access mode,
+commands can run without an approval prompt. A spoken confirmation is
+an instruction to the model, not an enforced security boundary.
 While a session is open, it announces updates to tasks you follow.
 
 The circle reacts to the louder of two audio tracks, your microphone and the
@@ -65,7 +66,8 @@ Reading existing knowledge and archiving a call are independent. Enabling one
 does not enable the other. The phone needs no GitHub credentials.
 
 With the [shared socket](companion/README.md#shared-socket), T3 Code opens
-a new supervised Codex conversation for each call. The same Codex process
+a new Codex conversation for each call. By default T3 asks for approvals.
+An administrator can enable full access for every paired caller on the server. The same Codex process
 handles voice and tools in that conversation. It uses the voice project's
 skills, hooks and MCP permissions. Other projects can have different tools.
 A configured MCP may still require authentication. Previews and quota checks

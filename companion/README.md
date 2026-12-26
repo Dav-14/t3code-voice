@@ -501,6 +501,14 @@ the absolute project root. Install the provider wrapper at
 requires `providers:manage` once. Keep the ordinary pairing scoped to
 orchestration read and operate.
 
+Socket calls default to `approval-required`. Only the exact server setting
+`T3VOICE_SOCKET_FULL_ACCESS=true` selects `full-access` for new socket calls.
+Use a provider wrapper that checks the corresponding Codex policy. Update
+both settings together when reverting. A mode mismatch prevents connection.
+Every paired caller can then run commands with the T3 process's permissions
+without routine approvals. Voice prompts cannot enforce confirmation.
+MCP services still require their own authentication and may request input.
+
 Each call creates a persistent T3 thread in that project, including calls
 without a Brain route. T3 starts a short initialization turn before WebRTC.
 The socket carries call control, speech text and WebRTC negotiation. Tool
