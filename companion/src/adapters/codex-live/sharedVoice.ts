@@ -1,0 +1,204 @@
+import { randomBytes } from "node:crypto";
+import { chmodSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
+import { isAbsolute, join } from "node:path";
+import type { Clock } from "../../ports/clock.ts";
+import {
+  type VoiceEngine,
+  VoiceEngineError,
+  type VoiceEvent,
+  type VoiceSession,
+  type VoiceSessionRequest,
+} from "../../ports/voiceEngine.ts";
+
+interface Options {
+  directory: string;
+  launch: (request: VoiceSessionRequest, nonce: string) => Promise<void>;
+  local: VoiceEngine & {
+    listVoices(): Promise<string[]>;
+    listModels(): Promise<{ model: string; efforts: string[] }[]>;
+  };
+  clock: Clock;
+}
+
+const OPEN_MS = 55_000;
+const STOP_MS = 10_000;
+const MAX_RECORD = 128 * 1024;
+
+function prompt(instructions: string) {
+  // Keep the user's voice style. The standalone engine's catalogue and tool policy do not apply.
+  const lines = instructions.split("\n");
+  const index = lines.findIndex(
+    (line) => line.startsWith("Ses projets T3 : ") || line.startsWith("Aucun projet n'est connu"),
+  );
+  return [
+    ...(index < 0 ? lines : lines.slice(0, index)),
+    "Pour vérifier un fait, utiliser un MCP ou une compétence, délègue à Codex dans ce fil. Rapporte seulement le résultat vérifié. Si un accès manque, dis-le.",
+    "Avant toute modification, envoi ou lancement de tâche, explique précisément l’action et attends un oui explicite. Respecte aussi les autorisations de T3. Ne demande et ne lis jamais de code MFA ni de secret à voix haute.",
+    "Si tu entends stop ou attends, cesse de parler sans interrompre une tâche.",
+  ].join("\n");
+}
+
+export class SharedVoiceEngine implements VoiceEngine {
+  readonly model = "gpt-live-1-t3";
+  readonly billing = "plan_quota";
+  readonly usdPerMinute = 0;
+  private readonly options: Options;
+  constructor(options: Options) {
+    this.options = options;
+  }
+  listModels() {
+    return this.options.local.listModels();
+  }
+  listVoices() {
+    return this.options.local.listVoices();
+  }
+
+  async openSession(
+    request: VoiceSessionRequest,
+    onEvent: (event: VoiceEvent) => void,
+  ): Promise<VoiceSession> {
+    if (request.preview) return this.options.local.openSession(request, onEvent);
+    const { clock, directory, launch } = this.options;
+    const nonce = randomBytes(16).toString("hex");
+    const path = join(directory, `${nonce}.sock`);
+    // Node can silently truncate long Unix socket addresses.
+    if (!isAbsolute(path) || Buffer.byteLength(path) > 103)
+      throw new VoiceEngineError("Invalid voice socket path.");
+    return new Promise<VoiceSession>((resolve, reject) => {
+      const listener = createServer();
+      let socket: Socket | undefined;
+      let state: "connecting" | "ready" | "starting" | "live" | "stopping" | "ended" = "connecting";
+      let launched = false;
+      let done!: () => void;
+      const completion = new Promise<void>((ok) => {
+        done = ok;
+      });
+      let cancel = clock.schedule(OPEN_MS, fail);
+
+      function finish(reason: "failed" | "closed") {
+        if (state === "ended") return;
+        const active = state === "live" || state === "stopping";
+        state = "ended";
+        cancel();
+        if (listener.listening) listener.close();
+        socket?.destroy();
+        done();
+        if (active) onEvent({ type: "closed", reason });
+        else reject(new VoiceEngineError("Could not open the T3 voice connection."));
+      }
+      function fail() {
+        finish("failed");
+      }
+      function send(message: object) {
+        const line = `${JSON.stringify(message)}\n`;
+        if (!socket?.writable || socket.writableLength + Buffer.byteLength(line) > MAX_RECORD)
+          return fail();
+        socket.write(line);
+      }
+      function start() {
+        if (state !== "ready" || !launched) return;
+        state = "starting";
+        send({
+          type: "start",
+          sdp: request.sdpOffer,
+          voice: request.codexVoice,
+          prompt: prompt(request.instructions),
+          archive: request.archiveVoice === true,
+        });
+      }
+      function close() {
+        if (state === "live") {
+          state = "stopping";
+          cancel = clock.schedule(STOP_MS, fail);
+          send({ type: "stop" });
+        }
+        return completion;
+      }
+
+      async function read(peer: Socket) {
+        let pending = "";
+        peer.setEncoding("utf8");
+        for await (const chunk of peer) {
+          pending += chunk;
+          let end = pending.indexOf("\n");
+          while (end >= 0) {
+            if (end > MAX_RECORD || Buffer.byteLength(pending.slice(0, end)) > MAX_RECORD)
+              return fail();
+            const msg = JSON.parse(pending.slice(0, end));
+            pending = pending.slice(end + 1);
+            if (state === "connecting" && msg.type === "ready") {
+              state = "ready";
+              start();
+            } else if (
+              state === "starting" &&
+              msg.type === "sdp" &&
+              typeof msg.sdp === "string" &&
+              msg.sdp.startsWith("v=0")
+            ) {
+              state = "live";
+              cancel();
+              resolve({
+                sdpAnswer: msg.sdp,
+                archivesConversation: request.archiveVoice === true,
+                speak(text) {
+                  if (state === "live") send({ type: "speak", text });
+                },
+                // T3 owns all tool calls on the dedicated thread.
+                resolveToolCall() {},
+                close,
+              });
+              // The core installs its handler after openSession resolves. Speech
+              // can be bundled with the answer in the same socket read.
+              await new Promise<void>((ok) => setImmediate(ok));
+            } else if (
+              (state === "live" || state === "stopping") &&
+              msg.type === "speech" &&
+              (msg.speaker === "user" || msg.speaker === "assistant") &&
+              typeof msg.text === "string"
+            ) {
+              if (msg.text) onEvent({ type: "speech", speaker: msg.speaker, text: msg.text });
+            } else if (msg.type === "closed") {
+              return finish(msg.reason === "closed" ? "closed" : "failed");
+            } else return fail();
+            end = pending.indexOf("\n");
+          }
+          if (Buffer.byteLength(pending) > MAX_RECORD) return fail();
+        }
+        fail();
+      }
+
+      listener.on("error", fail);
+      listener.on("connection", (peer) => {
+        if (socket || state === "ended") {
+          peer.destroy();
+          return;
+        }
+        socket = peer;
+        listener.close();
+        peer.on("error", fail);
+        read(peer).catch(fail);
+      });
+      try {
+        listener.listen(path, async () => {
+          if (state === "ended") {
+            listener.close();
+            return;
+          }
+          try {
+            // The socket lives on an emptyDir private to the two containers.
+            // Their UIDs differ. The listener disappears on the first connection.
+            chmodSync(path, 0o666);
+            await launch(request, nonce);
+            launched = true;
+            start();
+          } catch {
+            fail();
+          }
+        });
+      } catch {
+        fail();
+      }
+    });
+  }
+}

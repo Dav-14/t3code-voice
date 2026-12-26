@@ -26,7 +26,9 @@ from Siri, the Action Button or Control Center.
 > « Demande à Codex d’ajouter un test pour le panier vide. »<br>
 > « Préviens-moi quand cette tâche est terminée. »
 
-The companion asks for spoken confirmation before sensitive actions.
+The standalone engine asks for spoken confirmation before sensitive actions.
+With the shared socket, check T3 Code for permission requests. A spoken
+answer cannot approve a pending T3 request.
 While a session is open, it announces updates to tasks you follow.
 
 The circle reacts to the louder of two audio tracks, your microphone and the
@@ -38,7 +40,7 @@ makes a taller bar. The bars do not represent pitch or frequency bands.
 | Component | What it handles | Where to configure it |
 | --- | --- | --- |
 | [iPhone app](ios/README.md) | QR pairing, call controls, live audio levels, voice previews, task list and history | **Réglages vocaux** for the assistant’s name, voice, response style and delegation preferences |
-| [Voice sidecar](companion/README.md#sidecar-mode) | Pairing, WebRTC setup, spoken confirmations, task updates and per-device history | Voice server for login, retention and archive routing |
+| [Voice sidecar](companion/README.md#sidecar-mode) | Pairing, WebRTC setup, task updates and per-device history | Voice server for login, retention and archive routing |
 | [T3 Code](https://github.com/pingdotgg/t3code) | Projects, threads, provider defaults, worktrees and the enabled skill catalogue | T3 Code project and thread settings |
 | Target agent | Executes tasks under its own instructions, skills, hooks, MCP connections and permissions | Agent environment and project instructions |
 | [Optional archive worker](#where-your-data-goes) | Filters both speakers’ words and publishes one raw transcript per routed Codex call | Server-side hook, private destination and device consent |
@@ -47,14 +49,14 @@ makes a taller bar. The bars do not represent pitch or frequency bands.
 
 > « Prépare mon briefing du matin dans le projet Atlas. »
 
-Voice looks up the skills enabled for Atlas and the selected provider.
+In standalone mode, Voice looks up the skills enabled for Atlas and the selected provider.
 It can suggest a matching skill even if you never say its name. The agent
 decides whether to use it and can read a calendar only if its tools and
 permissions allow that. A follow-up uses the existing thread’s catalogue.
 
 ### Brain and skills
 
-Ask for MCP servers to hear which ones T3 Code has enabled. Specify a project
+In standalone mode, ask for MCP servers to hear which ones T3 Code has enabled. Specify a project
 or followed task to include its overrides. This checks configuration only.
 
 Install shared skills in the agent environment. Configure Brain search there
@@ -62,8 +64,12 @@ too, for example through `agent-rag search` in the agent’s instructions.
 Reading existing knowledge and archiving a call are independent. Enabling one
 does not enable the other. The phone needs no GitHub credentials.
 
-The sidecar runs alongside T3 Code with a separate Codex login for realtime
-audio. Delegated work uses the agent configured in T3 Code.
+With the [shared socket](companion/README.md#shared-socket), T3 Code opens
+a new supervised Codex conversation for each call. The same Codex process
+handles voice and tools in that conversation. It uses the voice project's
+skills, hooks and MCP permissions. Other projects can have different tools.
+A configured MCP may still require authentication. Previews and quota checks
+use the sidecar’s separate login.
 
 ## Get started
 

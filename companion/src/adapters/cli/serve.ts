@@ -26,7 +26,7 @@ import type { PushSender } from "../../ports/pushSender.ts";
 import type { Summarizer } from "../../ports/summarizer.ts";
 import type { T3Backend, T3Connector } from "../../ports/t3Backend.ts";
 import type { TaskRegistry } from "../../ports/taskRegistry.ts";
-import type { VoiceEngine } from "../../ports/voiceEngine.ts";
+import type { VoiceEngine, VoiceSessionRequest } from "../../ports/voiceEngine.ts";
 import { loadT3Setup } from "./t3Setup.ts";
 
 /** What the voice engine is built with. `apiKey` is a secret: never print it. */
@@ -61,6 +61,33 @@ export interface SummarizerSettings {
   model: string;
 }
 
+export type VoiceLauncher = (
+  root: string,
+  request: VoiceSessionRequest,
+  nonce: string,
+) => Promise<void>;
+
+export function voiceLauncher(
+  backend: T3Backend,
+  shell: () => ShellState | null,
+  model: string,
+  effort: string,
+): VoiceLauncher {
+  return async (root, request, nonce) => {
+    const state = shell();
+    if (!state || !backend.launchVoiceThread) throw new Error("T3 Voice is unavailable.");
+    const matching = [...state.projects.values()].filter((p) => p.workspaceRoot === root);
+    if (matching.length !== 1 || !matching[0])
+      throw new Error("The T3 Voice project is unavailable.");
+    await backend.launchVoiceThread({
+      projectId: matching[0].id,
+      nonce,
+      model: request.codexModel ?? model,
+      effort: request.codexReasoningEffort ?? effort,
+    });
+  };
+}
+
 export interface ServeOptions {
   repositories?: DeviceRepositories;
   store: ConfigStore;
@@ -70,7 +97,7 @@ export interface ServeOptions {
   /** main.ts plugs the GPT-Live adapter in here. */
   voiceEngine(settings: VoiceEngineSettings): VoiceEngine;
   /** main.ts plugs the Codex voice adapter in here. */
-  codexVoice(settings: CodexVoiceSettings): CodexVoice;
+  codexVoice(settings: CodexVoiceSettings, launch: VoiceLauncher): CodexVoice;
   /** main.ts plugs the OpenAI summarizer in here. */
   summarizer(settings: SummarizerSettings): Summarizer;
   /** main.ts plugs the push adapter in here; `log` writes to the service's log. */
@@ -167,11 +194,14 @@ export async function runServe({
     );
   }
   const engine = apiKey === null ? null : voiceEngine({ apiKey, model, voice, delegationModel });
-  const codex = codexVoice({
-    model: codexModel,
-    reasoningEffort: codexReasoningEffort,
-    ...(acceptedCodexVersions === undefined ? {} : { acceptedVersions: acceptedCodexVersions }),
-  });
+  const codex = codexVoice(
+    {
+      model: codexModel,
+      reasoningEffort: codexReasoningEffort,
+      ...(acceptedCodexVersions === undefined ? {} : { acceptedVersions: acceptedCodexVersions }),
+    },
+    voiceLauncher(backend, shell, codexModel, codexReasoningEffort),
+  );
   const voiceSessions = new VoiceSessionManager({
     repositories,
     engine,

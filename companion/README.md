@@ -490,7 +490,31 @@ an empty string to disable. Restart the service after changing the map. This
 does not move pending deliveries. Removing a key restores the stored choice.
 An invalid policy prevents startup. Keep the map out of public configuration.
 
-#### Private call review
+#### Shared socket
+
+On T3 Code 0.1.17, set both `T3VOICE_SOCKET_DIR` and
+`T3VOICE_SOCKET_PROJECT` in sidecar mode. Mount the private socket
+directory only in Voice and T3. Register exactly one T3 project matching
+the absolute project root. Install the provider wrapper at
+`/opt/t3-voice/codex` in T3 and register an enabled Codex instance named
+`codex_voice` using that binary and the existing Codex home. Registration
+requires `providers:manage` once. Keep the ordinary pairing scoped to
+orchestration read and operate.
+
+Each call creates a persistent T3 thread in that project, including calls
+without a Brain route. T3 starts a short initialization turn before WebRTC.
+The socket carries call control, speech text and WebRTC negotiation. Tool
+execution and approvals stay in T3. This mode does not register the standalone
+voice tool catalogue or its spoken confirmation handler. Check the T3 thread
+for pending approvals. Local voice previews and quota checks still need the
+sidecar login.
+
+The provider exports only routed, closed calls to its private worker. T3
+retention is independent of phone history and Brain publication. If launch
+fails, check the exact project root, provider, T3 version and shared mount.
+Remove both socket settings and restart Voice to restore standalone calls.
+
+#### Private call review (standalone engine)
 
 Set `T3VOICE_REVIEW_QUEUE` to an absolute, private queue directory and
 `CODEX_HOME` to an absolute persistent directory. Enable this only for a

@@ -17,6 +17,7 @@ import type {
   T3Config,
   Thread,
   ThreadMessage,
+  VoiceThreadRequest,
 } from "../../ports/t3Backend.ts";
 
 /** T3's `defaultThreadEnvMode` values, in the companion's words. */
@@ -232,6 +233,84 @@ export function toRepositoryInfo(wire: WireJson): RepositoryInfo {
     local.find((ref) => ref.current === true)?.name ??
     null;
   return { isGitRepository: true, defaultBranch: branch };
+}
+
+const VOICE_PROVIDER = "codex_voice";
+
+export function voiceProviderCreation(binaryPath: string) {
+  return {
+    patch: {},
+    providerInstanceMutation: {
+      operation: "create",
+      instanceId: VOICE_PROVIDER,
+      instance: {
+        driver: "codex",
+        displayName: "T3 Voice",
+        enabled: true,
+        config: { setupMode: "existing", binaryPath },
+      },
+    },
+  };
+}
+
+export function hasVoiceProvider(settings: WireJson, binaryPath: string): boolean {
+  const providers = settings?.providerInstances;
+  if (!providers || typeof providers !== "object" || Array.isArray(providers)) {
+    throw new Error("Missing T3 provider settings.");
+  }
+  if (!Object.hasOwn(providers, VOICE_PROVIDER)) return false;
+  const provider = providers[VOICE_PROVIDER];
+  const config = provider?.config;
+  if (
+    provider?.driver !== "codex" ||
+    (provider.enabled ?? true) !== true ||
+    (provider.environment !== undefined &&
+      (!Array.isArray(provider.environment) || provider.environment.length !== 0)) ||
+    config?.binaryPath !== binaryPath ||
+    (config.setupMode ?? "existing") !== "existing" ||
+    config.enabled === false ||
+    config.homePath ||
+    config.shadowHomePath ||
+    config.launchArgs
+  ) {
+    throw new Error("T3 voice provider conflict. Check the codex_voice provider settings.");
+  }
+  return true;
+}
+
+export function toVoiceThreadInput(input: VoiceThreadRequest) {
+  if (!/^[0-9a-f]{32}$/.test(input.nonce)) throw new Error("Invalid voice call identifier.");
+  return {
+    commandId: `voice-${input.nonce}`,
+    creationSource: CREATION_SOURCE,
+    projectId: input.projectId,
+    title: "T3 Voice",
+    generateTitle: false,
+    modelSelection: {
+      instanceId: VOICE_PROVIDER,
+      model: input.model,
+      options: { reasoningEffort: input.effort },
+    },
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    workspaceStrategy: { type: "root" },
+    initialMessage: {
+      text: `T3VOICE:${input.nonce}\nRespond only with OK. Do not use any tools.`,
+      attachments: [],
+    },
+  };
+}
+
+export function checkVoiceLaunch(answer: WireJson): void {
+  const thread = answer?.projection?.thread;
+  if (
+    typeof answer?.threadId !== "string" ||
+    !answer.threadId ||
+    answer.resumed !== false ||
+    thread?.runtimeMode !== "approval-required" ||
+    thread.modelSelection?.instanceId !== VOICE_PROVIDER
+  )
+    throw new Error("T3 did not confirm a new approval-required voice thread.");
 }
 
 export function toLaunchThreadInput(request: LaunchThreadRequest): WireJson {

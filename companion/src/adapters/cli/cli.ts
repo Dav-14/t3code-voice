@@ -19,6 +19,7 @@ import {
   runServe,
   type SummarizerSettings,
   type VoiceEngineSettings,
+  type VoiceLauncher,
 } from "./serve.ts";
 import { runSetup } from "./setup.ts";
 import { runStatus } from "./status.ts";
@@ -29,7 +30,7 @@ export interface CliDependencies {
   t3: T3Connector;
   startServer(options: ApiServerOptions): Promise<RunningApiServer>;
   voiceEngine(settings: VoiceEngineSettings): VoiceEngine;
-  codexVoice(settings: CodexVoiceSettings): CodexVoice;
+  codexVoice(settings: CodexVoiceSettings, launch: VoiceLauncher): CodexVoice;
   summarizer(settings: SummarizerSettings): Summarizer;
   pushSender(log: (line: string) => void): PushSender;
   /** main.ts plugs the SQLite registry in here. */

@@ -17,6 +17,7 @@ import {
   type T3Config,
   T3IncompatibleError,
   type ThreadPage,
+  type VoiceThreadRequest,
 } from "../../ports/t3Backend.ts";
 import {
   assertCompatible,
@@ -38,6 +39,8 @@ import {
   RpcError,
 } from "./rpcConnection.ts";
 import {
+  checkVoiceLaunch,
+  hasVoiceProvider,
   runOfMessage,
   runsToStop,
   toAgentSkills,
@@ -48,11 +51,15 @@ import {
   toRepositoryInfo,
   toShellEvent,
   toThreadMessages,
+  toVoiceThreadInput,
+  voiceProviderCreation,
   type WireJson,
 } from "./wire.ts";
 
 const METHODS = {
   getConfig: "server.getConfig",
+  getSettings: "server.getSettings",
+  updateSettings: "server.updateSettings",
   listTools: "tools.list",
   subscribeShell: "orchestration.subscribeShell",
   listRefs: "vcs.listRefs",
@@ -68,6 +75,7 @@ const DEFAULT_RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
 
 /** How the adapter reaches T3. Tests replace it with an in-memory fake. */
 export interface T3Transport {
+  readonly baseUrl?: string;
   fetchDescriptor(): Promise<EnvironmentDescriptor>;
   openConnection(): Promise<RpcConnection>;
   /** The whole projection of a thread, over HTTP. */
@@ -76,6 +84,8 @@ export interface T3Transport {
 
 export interface WebSocketBackendOptions {
   transport: T3Transport;
+  /** Integration fixtures use a wrapper under the disposable server root. */
+  voiceProviderBinary?: string;
   pin: T3Pin;
   /** Waits between reconnect attempts, in milliseconds. The last one repeats. */
   reconnectDelaysMs?: number[];
@@ -85,6 +95,7 @@ export interface WebSocketBackendOptions {
 
 export function makeHttpTransport(baseUrl: string, token: string): T3Transport {
   return {
+    baseUrl,
     fetchDescriptor: () => fetchDescriptor(baseUrl),
     fetchWholeThreadProjection: (threadId) => fetchWholeThreadProjection(baseUrl, token, threadId),
     openConnection: async () => {
@@ -181,6 +192,44 @@ export class WebSocketT3Backend implements T3Backend {
     const start = options.limit === undefined ? 0 : Math.max(end - options.limit, 0);
     const messages = all.slice(start, end);
     return { messages, olderCursor: start > 0 ? (messages[0]?.id ?? null) : null };
+  }
+
+  async ensureVoiceProvider(): Promise<void> {
+    await this.connection();
+    if (this.serverInfo().version !== "0.1.17") {
+      throw new Error("Shared voice requires T3 0.1.17.");
+    }
+    const { voiceProviderBinary, transport } = this.options;
+    if (
+      voiceProviderBinary !== undefined &&
+      (!transport.baseUrl ||
+        new URL(transport.baseUrl).hostname !== "127.0.0.1" ||
+        !voiceProviderBinary.startsWith("/"))
+    )
+      throw new Error("Custom voice binaries require an absolute path and a loopback test server.");
+    const binary = voiceProviderBinary ?? "/opt/t3-voice/codex";
+    const read = async () =>
+      hasVoiceProvider(await this.call(METHODS.getSettings, {}, "provider settings"), binary);
+    if (await read()) return;
+    try {
+      const result = await this.call(
+        METHODS.updateSettings,
+        voiceProviderCreation(binary),
+        "voice provider registration",
+      );
+      if (hasVoiceProvider(result, binary)) return;
+    } catch (error) {
+      // A concurrent setup or a lost response may have registered it. Never upsert.
+      if (await read()) return;
+      throw error;
+    }
+    throw new Error("T3 did not confirm voice provider registration.");
+  }
+
+  async launchVoiceThread(input: VoiceThreadRequest): Promise<void> {
+    const payload = toVoiceThreadInput(input);
+    await this.ensureVoiceProvider();
+    checkVoiceLaunch(await this.command(METHODS.launchThread, payload, "the voice thread"));
   }
 
   async launchThread(request: LaunchThreadRequest): Promise<{ threadId: string }> {

@@ -8,6 +8,7 @@ import { startCodexAppServer } from "./adapters/codex-live/appServer.ts";
 import { CodexLiveEngine } from "./adapters/codex-live/codexLiveEngine.ts";
 import { CodexPlanQuota } from "./adapters/codex-live/codexPlanQuota.ts";
 import { DEFAULT_CODEX_VERSIONS } from "./adapters/codex-live/compatibility.ts";
+import { SharedVoiceEngine } from "./adapters/codex-live/sharedVoice.ts";
 import { voiceReviewQueue } from "./adapters/codex-live/voiceReview.ts";
 import { defaultConfigDir, FileConfigStore } from "./adapters/config/fileConfigStore.ts";
 import { RepositoryCatalog, sidecarPolicy } from "./adapters/config/repositoryCatalog.ts";
@@ -66,22 +67,38 @@ process.exitCode = await runCli(process.argv.slice(2), {
   voiceEngine: ({ apiKey, ...settings }) =>
     new GptLiveEngine({ transport: openAiTransport(apiKey), clock: systemClock, ...settings }),
   // Codex runs on the login of the user the service runs as (`codex login`).
-  codexVoice: ({ model, reasoningEffort, acceptedVersions = DEFAULT_CODEX_VERSIONS }) => {
+  codexVoice: ({ model, reasoningEffort, acceptedVersions = DEFAULT_CODEX_VERSIONS }, launch) => {
     const appServer = { startAppServer: startCodexAppServer, clock: systemClock, acceptedVersions };
+    const local = new CodexLiveEngine({
+      ...appServer,
+      ...(repositories.managedByServer &&
+        process.env.T3VOICE_REVIEW_QUEUE && {
+          review: voiceReviewQueue(process.env.T3VOICE_REVIEW_QUEUE, process.env.CODEX_HOME ?? ""),
+          reviewFailed: () => console.error("t3-voice: could not queue private voice review."),
+        }),
+      threadModel: model,
+      threadReasoningEffort: reasoningEffort,
+    });
+    const directory = process.env.T3VOICE_SOCKET_DIR;
+    const project = process.env.T3VOICE_SOCKET_PROJECT;
+    if (
+      (directory !== undefined || project !== undefined) &&
+      (!directory || !project || !repositories.managedByServer)
+    ) {
+      throw new Error(
+        "Shared voice requires a socket directory, project and server-managed routing.",
+      );
+    }
     return {
-      engine: new CodexLiveEngine({
-        ...appServer,
-        ...(repositories.managedByServer &&
-          process.env.T3VOICE_REVIEW_QUEUE && {
-            review: voiceReviewQueue(
-              process.env.T3VOICE_REVIEW_QUEUE,
-              process.env.CODEX_HOME ?? "",
-            ),
-            reviewFailed: () => console.error("t3-voice: could not queue private voice review."),
-          }),
-        threadModel: model,
-        threadReasoningEffort: reasoningEffort,
-      }),
+      engine:
+        directory && project
+          ? new SharedVoiceEngine({
+              directory,
+              local,
+              clock: systemClock,
+              launch: (request, nonce) => launch(project, request, nonce),
+            })
+          : local,
       quota: new CodexPlanQuota(appServer),
     };
   },

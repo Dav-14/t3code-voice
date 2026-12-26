@@ -1,0 +1,241 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { createConnection, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { type TestContext, test } from "node:test";
+import { SharedVoiceEngine } from "../../../../src/adapters/codex-live/sharedVoice.ts";
+import { voiceInstructions } from "../../../../src/core/voiceConversation.ts";
+import {
+  VoiceEngineError,
+  type VoiceEvent,
+  type VoiceSessionRequest,
+} from "../../../../src/ports/voiceEngine.ts";
+import { FakeClock, FakeVoiceEngine } from "../../fakePorts.ts";
+
+const request: VoiceSessionRequest = {
+  sdpOffer: "v=0 offer",
+  codexVoice: "rose",
+  archiveVoice: true,
+  instructions: voiceInstructions(["private-project"]),
+  tools: [],
+};
+
+function fixture(t: TestContext, launch: (path: string) => Promise<void>) {
+  const directory = mkdtempSync(join(tmpdir(), "voice-"));
+  const events: VoiceEvent[] = [];
+  const clock = new FakeClock();
+  const local = Object.assign(new FakeVoiceEngine(), {
+    async listVoices() {
+      return ["rose"];
+    },
+    async listModels() {
+      return [{ model: "sample", efforts: ["low"] }];
+    },
+  });
+  const engine = new SharedVoiceEngine({
+    directory,
+    clock,
+    local,
+    async launch(_input, nonce) {
+      assert.match(nonce, /^[a-f0-9]{32}$/);
+      const path = join(directory, `${nonce}.sock`);
+      assert.equal(statSync(path).mode & 0o777, 0o666);
+      await launch(path);
+    },
+  });
+  t.after(() => {
+    clock.advance(120000);
+    rmSync(directory, { recursive: true, force: true });
+  });
+  return {
+    clock,
+    directory,
+    engine,
+    events,
+    local,
+    open: (input = request) => engine.openSession(input, (event) => events.push(event)),
+  };
+}
+
+async function connect(t: TestContext, path: string) {
+  const socket = createConnection(path);
+  t.after(() => {
+    socket.destroy();
+  });
+  const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
+  await once(socket, "connect");
+  socket.write('{"type":"ready"}\n');
+  return {
+    socket,
+    read: async () => {
+      const next = await lines.next();
+      assert.ok(!next.done);
+      return JSON.parse(next.value);
+    },
+  };
+}
+
+test("a single dedicated connection carries the offer, both voices and the close handshake", async (t) => {
+  let peer!: Awaited<ReturnType<typeof connect>>;
+  const started = onceSignal();
+  const connection = fixture(t, async (path) => {
+    peer = await connect(t, path);
+    started.resolve();
+  });
+  const opening = connection.open();
+  await started.promise;
+  const start = await peer.read();
+  assert.equal(start.type, "start");
+  assert.equal(start.voice, "rose");
+  assert.equal(start.archive, true);
+  assert.equal(start.sdp, request.sdpOffer);
+  assert.match(start.prompt, /T3 Voice/);
+  assert.doesNotMatch(start.prompt, /list_mcp_servers|start_task|private-project/);
+  assert.deepEqual(readdirSync(connection.directory), []);
+  peer.socket.write(
+    '{"type":"sdp","sdp":"v=0 answer"}\n{"type":"speech","speaker":"user","text":"Bon',
+  );
+  peer.socket.write('jour"}\n{"type":"speech","speaker":"assistant","text":"Salut"}\n');
+  const session = await opening;
+  assert.equal(session.sdpAnswer, "v=0 answer");
+  assert.equal(session.archivesConversation, true);
+  session.speak("Une nouvelle");
+  assert.deepEqual(await peer.read(), { type: "speak", text: "Une nouvelle" });
+  const closed = session.close();
+  const repeated = session.close();
+  assert.deepEqual(await peer.read(), { type: "stop" });
+  peer.socket.end('{"type":"closed","reason":"closed"}\n');
+  await Promise.all([closed, repeated]);
+  assert.deepEqual(connection.events, [
+    { type: "speech", speaker: "user", text: "Bonjour" },
+    { type: "speech", speaker: "assistant", text: "Salut" },
+    { type: "closed", reason: "closed" },
+  ]);
+  assert.equal(connection.clock.pendingTimers(), 0);
+});
+
+function onceSignal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((ok) => {
+    resolve = ok;
+  });
+  return { promise, resolve };
+}
+
+test("preview and catalogue stay local", async (t) => {
+  const { engine, open, local, directory } = fixture(t, async () =>
+    assert.fail("unexpected launch"),
+  );
+  assert.deepEqual(await engine.listVoices(), ["rose"]);
+  assert.deepEqual(await engine.listModels(), [{ model: "sample", efforts: ["low"] }]);
+  const preview = await open({ ...request, preview: true });
+  assert.equal(preview, local.last);
+  await preview.close();
+  assert.deepEqual(readdirSync(directory), []);
+});
+
+test("launch rejection releases the listener, redacts the failure and never falls back to local", async (t) => {
+  const { open, directory, clock, events, local } = fixture(t, async () => {
+    throw Error("sensitive");
+  });
+  await assert.rejects(
+    open(),
+    (error: unknown) => error instanceof VoiceEngineError && !error.message.includes("sensitive"),
+  );
+  assert.deepEqual(readdirSync(directory), []);
+  assert.equal(clock.pendingTimers(), 0);
+  assert.deepEqual(events, []);
+  assert.equal(local.sessions.length, 0);
+});
+
+test("a hung launch times out with no listener left", async (t) => {
+  const started = onceSignal();
+  const { open, clock, directory } = fixture(t, async () => {
+    started.resolve();
+    await new Promise(() => {});
+  });
+  const opening = open();
+  await started.promise;
+  clock.advance(55000);
+  await assert.rejects(opening, VoiceEngineError);
+  assert.deepEqual(readdirSync(directory), []);
+});
+
+test("a missing stop acknowledgement cannot keep the call alive", async (t) => {
+  let socket!: Socket;
+  const { clock, open, events } = fixture(t, async (path) => {
+    const peer = await connect(t, path);
+    socket = peer.socket;
+    socket.once("data", () => socket.write('{"type":"sdp","sdp":"v=0 answer"}\n'));
+  });
+  const session = await open({ ...request, archiveVoice: false });
+  assert.equal(session.archivesConversation, false);
+  const closed = session.close();
+  clock.advance(9999);
+  assert.deepEqual(events, []);
+  clock.advance(1);
+  await closed;
+  assert.deepEqual(events, [{ type: "closed", reason: "failed" }]);
+  assert.equal(clock.pendingTimers(), 0);
+});
+
+for (const [label, payload] of [
+  ["invalid JSON", "??\n"],
+  ["oversized record", "x".repeat(262145)],
+  ["unexpected request", '{"type":"tool_call"}\n'],
+  ["dropped connection", ""],
+] as const) {
+  test(`${label} aborts setup`, async (t) => {
+    const { open, clock, events } = fixture(t, async (path) => {
+      const peer = await connect(t, path);
+      peer.socket.on("error", () => {});
+      peer.socket.end(payload);
+    });
+    await assert.rejects(open(), VoiceEngineError);
+    assert.deepEqual(events, []);
+    assert.equal(clock.pendingTimers(), 0);
+  });
+}
+
+test("an early connection cannot obtain the offer when launch fails", async (t) => {
+  const started = onceSignal();
+  const refused = onceSignal();
+  let peer!: Socket;
+  const { open, clock } = fixture(t, async (path) => {
+    peer = createConnection(path);
+    peer.on("error", (e: NodeJS.ErrnoException) => assert.equal(e.code, "ECONNRESET"));
+    await once(peer, "connect");
+    peer.write('{"type":"ready"}\n');
+    started.resolve();
+    await refused.promise;
+    throw Error("failed");
+  });
+  const opening = open();
+  await started.promise;
+  const disconnected = new Promise<void>((ok) => peer.once("close", () => ok()));
+  refused.resolve();
+  await assert.rejects(opening, VoiceEngineError);
+  await disconnected;
+  assert.equal(peer.bytesRead, 0);
+  assert.equal(clock.pendingTimers(), 0);
+});
+
+test("an unexpected drop after SDP reports exactly one failure", async (t) => {
+  const closed = onceSignal();
+  const { engine, clock } = fixture(t, async (path) => {
+    const peer = await connect(t, path);
+    peer.socket.once("data", () => peer.socket.end('{"type":"sdp","sdp":"v=0 answer"}\n'));
+  });
+  const seen: VoiceEvent[] = [];
+  const session = await engine.openSession(request, (e) => {
+    seen.push(e);
+    closed.resolve();
+  });
+  await closed.promise;
+  await session.close();
+  assert.deepEqual(seen, [{ type: "closed", reason: "failed" }]);
+  assert.equal(clock.pendingTimers(), 0);
+});
