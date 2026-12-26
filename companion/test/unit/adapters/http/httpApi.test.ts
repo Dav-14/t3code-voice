@@ -258,6 +258,34 @@ describe("HTTP API rate limits", () => {
     assert.equal((await from("198.51.100.2, 203.0.113.9")).status, 429);
   });
 
+  test("404 diagnostics correlate the response without logging request data", async () => {
+    const auth = new FakeDeviceAuth();
+    auth.addDevice("phone-1", { id: "d1", name: "Phone" });
+    const logs: string[] = [];
+    const url = await startApi({ auth, log: (line) => logs.push(line) });
+    const headers = { authorization: "Bearer phone-1", "t3voice-error-id": "untrusted" };
+    const seen = new Set<string>();
+    for (const [path, route] of [
+      ["/sessions/private-id/", "sessions-unmatched"],
+      ["/t3-voice/sessions/private-id", "unstripped-prefix"],
+      ["/transcripts/private-id", "transcripts"],
+      ["/private-id", "other"],
+    ] as const) {
+      const result = await fetch(`${url}${path}?key=private-data`, { headers });
+      assert.equal(result.status, 404);
+      const id = result.headers.get("t3voice-error-id");
+      assert.ok(id && /^[a-f0-9-]{36}$/.test(id));
+      assert.ok(!seen.has(id));
+      seen.add(id);
+      assert.equal(result.headers.get("cache-control"), "no-store");
+      assert.deepEqual(logs.splice(0), [`t3-voice: HTTP 404 method=GET route=${route} id=${id}`]);
+    }
+    const ok = await fetch(`${url}/sessions/private-id`, { headers });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get("t3voice-error-id"), null);
+    assert.deepEqual(logs, []);
+  });
+
   test("warns once when a proxy forwards requests but no client IP header is configured", async () => {
     const logs: string[] = [];
     const url = await startApi({ log: (line) => logs.push(line) });

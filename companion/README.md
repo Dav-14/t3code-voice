@@ -452,6 +452,16 @@ hostname):
 5. Set `"publicUrl": "https://voice.example.com"` in `config.json`.
 6. Check from outside: `curl -i https://voice.example.com/activity` must answer `401`.
 
+## HTTP 404 diagnostics
+
+Each HTTP 404 from the companion includes a fresh `t3voice-error-id` header.
+Search the service logs for the same ID as the iPhone trace in Console (category `HTTP`).
+A match confirms the companion returned the 404. The route label
+`unstripped-prefix` means the gateway forwarded the Voice prefix, while
+`sessions-unmatched` means the method or session path did not match a handler.
+A missing ID alone cannot identify the responding gateway. These logs omit
+request paths, query strings, tokens, bodies and device or session IDs.
+
 ## Pair an iPhone
 
 `t3-voice serve` must be running and published over HTTPS (see above). Then:
