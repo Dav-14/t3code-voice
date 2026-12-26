@@ -1,0 +1,28 @@
+{
+  "name": "t3-voice-desktop",
+  "productName": "T3 Voice",
+  "version": "0.1.0",
+  "description": "Desktop client for the T3 Voice companion",
+  "author": "T3 Voice contributors",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "src/main.js",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "lint": "biome check src test package.json biome.json package-app.js",
+    "build": "node package-app.js"
+  },
+  "dependencies": {
+    "jsqr": "1.4.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.3",
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.2"
+  }
+}

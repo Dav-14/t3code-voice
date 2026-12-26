@@ -1,6 +1,6 @@
 # T3 Voice
 
-Talk to your [T3 Code](https://github.com/pingdotgg/t3code) agents from your iPhone.
+Talk to your [T3 Code](https://github.com/pingdotgg/t3code) agents from your iPhone or from the [desktop app](desktop/README.md) on Windows and macOS.
 Ask which tasks need you, send a follow-up to Claude or Codex, and hear when a task
 finishes while your phone stays locked. The app and assistant speak French.
 
@@ -41,6 +41,7 @@ makes a taller bar. The bars do not represent pitch or frequency bands.
 | Component | What it handles | Where to configure it |
 | --- | --- | --- |
 | [iPhone app](ios/README.md) | QR pairing, call controls, live audio levels, voice previews, task list and history | **Réglages vocaux** for the assistant’s name, voice, response style and delegation preferences |
+| [Desktop app](desktop/README.md) | QR pairing and live voice conversations on Windows and macOS | Uses the same voice companion as the iPhone app |
 | [Voice sidecar](companion/README.md#sidecar-mode) | Pairing, WebRTC setup, task updates and per-device history | Voice server for login, retention and archive routing |
 | [T3 Code](https://github.com/pingdotgg/t3code) | Projects, threads, provider defaults, worktrees and the enabled skill catalogue | T3 Code project and thread settings |
 | Target agent | Executes tasks under its own instructions, skills, hooks, MCP connections and permissions | Agent environment and project instructions |
@@ -83,6 +84,8 @@ use the sidecar’s separate login.
    [SideStore](ios/README.md#install-a-native-build-with-sidestore).
 3. **Pair your phone.** Run `t3-voice pair` on the companion and scan the
    single-use QR code within five minutes. Keep the code private.
+
+On Windows or macOS, follow the [desktop guide](desktop/README.md) to build the app and pair it with the existing companion.
 
 ## Make it yours
 

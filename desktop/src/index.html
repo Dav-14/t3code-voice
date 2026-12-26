@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>T3 Voice</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/jsQR.js" defer></script>
+  <script src="/renderer.js" type="module"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>T3 Voice</h1>
+      <button id="forget" class="quiet" type="button" hidden>Oublier le jumelage</button>
+    </header>
+
+    <section id="pairing" hidden aria-labelledby="pair-title">
+      <h2 id="pair-title">Jumeler ce poste</h2>
+      <p>Sur le serveur vocal, lance <code>t3-voice pair</code>. Colle une capture du QR code ou sélectionne son image.</p>
+      <label class="file">
+        Image du QR code
+        <input id="qr-file" type="file" accept="image/png,image/jpeg,image/webp">
+      </label>
+      <details>
+        <summary>Utiliser un lien de jumelage</summary>
+        <form id="pair-form">
+          <label for="pair-link">Lien du QR code</label>
+          <div class="form-actions">
+            <input id="pair-link" type="password" placeholder="t3voice://pair?…" autocomplete="off" required>
+            <button type="submit">Jumeler</button>
+          </div>
+        </form>
+      </details>
+    </section>
+
+    <section id="conversation" hidden aria-label="Conversation vocale">
+      <p id="server" class="server"></p>
+      <div id="orb" class="orb" aria-hidden="true">
+        <span></span><span></span><span></span><span></span><span></span>
+      </div>
+      <p id="call-state" class="call-state"></p>
+      <div class="call-actions">
+        <button id="start" type="button">Parler</button>
+        <button id="mute" class="secondary" type="button" hidden>Couper le micro</button>
+        <button id="end" class="secondary" type="button" hidden>Terminer</button>
+      </div>
+    </section>
+    <p id="feedback" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

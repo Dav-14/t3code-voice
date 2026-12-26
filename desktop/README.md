@@ -1,0 +1,30 @@
+# T3 Voice for desktop
+
+Use T3 Voice from Windows or macOS with an existing [voice companion](../companion/README.md) reachable over HTTPS. The companion handles the same voice engine, T3 actions and spoken confirmations as it does for the iPhone app.
+
+## Pair and talk
+
+1. Start `T3 Voice.exe` on Windows or open `T3 Voice.app` on macOS.
+2. Run `t3-voice pair` on the server that hosts the companion. Capture the QR code as an image, then paste it into T3 Voice or choose the image file. You can also paste the link decoded from the QR code. The code works once and expires in five minutes. Delete any saved screenshot after pairing.
+3. Click **Parler** and grant microphone access in the operating system. Wait until the app shows **Micro ouvert**. The app uses the system's default audio devices.
+4. Click **Couper le micro** to mute, or **Terminer** to end the conversation. Locking or suspending the computer ends the call.
+
+The pairing token is stored using the macOS Keychain or Windows DPAPI. **Oublier le jumelage** removes it from this computer. To revoke the device on the server, run `t3-voice devices` and then `t3-voice devices revoke <id>`. The desktop client supports pairing and live calls. Voice preferences, history, notifications and iPhone shortcuts are currently available in the iPhone app.
+
+## Develop and package
+
+From this directory, using Node.js 22.18 or newer:
+
+```sh
+npm ci
+npm test
+npm run lint
+npm start
+npm run build
+```
+
+`npm run build` creates an unsigned portable build under `out/`. It targets the current platform and CPU by default. From another build host, set `T3_VOICE_BUILD_PLATFORM` to `darwin` or `win32` and `T3_VOICE_BUILD_ARCH` to `arm64` or `x64`. Package on macOS for its native ASAR integrity support. Signed distribution requires Windows signing or Apple signing and notarization.
+
+To validate a package, launch it on the target OS and pair against a separate test companion. Check that the OS requests microphone permission, both directions of audio work, mute sends silence, and ending a call, locking the screen or quitting stops capture. Restart and confirm the pairing survives, then revoke the test device and confirm the desktop reports the refusal.
+
+The desktop shell uses [Electron's security model](https://www.electronjs.org/docs/latest/tutorial/security) and [OS-backed encryption](https://www.electronjs.org/docs/latest/api/safe-storage). QR decoding stays local, and the renderer receives audio negotiation data through a restricted IPC API.

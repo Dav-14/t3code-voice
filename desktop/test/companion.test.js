@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createCompanion, parsePairingLink } from "../src/companion.js";
+
+const origin = "https://voice.example.test";
+function link(address = origin) {
+  return `t3voice://pair?${new URLSearchParams({ url: address, code: "one-time" })}`;
+}
+
+test("decodes the existing CLI pairing URI and requires a plain HTTPS origin", () => {
+  assert.deepEqual(parsePairingLink(link()), { origin, code: "one-time" });
+  for (const address of [
+    "http://voice.example.test",
+    "https://user@voice.example.test",
+    `${origin}/prefix`,
+    `${origin}?a=1`,
+    `${origin}#x`,
+    "file:///tmp/config",
+  ]) {
+    assert.throws(() => parsePairingLink(link(address)), /lien de jumelage/);
+  }
+  assert.throws(
+    () => parsePairingLink(`${link()}&code=duplicate`),
+    /lien de jumelage/,
+  );
+});
+
+test("uses the current server's routes and rotates the token before mute and close", async () => {
+  let pairing;
+  const requests = [];
+  const responses = [
+    Response.json({ token: "first" }),
+    Response.json(
+      { sessionId: "session-1", sdp: "v=0\r\n" },
+      {
+        status: 201,
+        headers: { "t3voice-token": "rotated" },
+      },
+    ),
+    new Response(null, { status: 204 }),
+    new Response(null, { status: 404 }),
+  ];
+  const companion = createCompanion({
+    name: "Desktop test fixture",
+    fetch: async (url, options) => {
+      requests.push({ url: url.toString(), ...options });
+      return responses.shift();
+    },
+    store: {
+      current: () => pairing,
+      save: async (value) => {
+        pairing = value;
+      },
+    },
+  });
+  assert.equal(await companion.pair(link()), origin);
+  assert.deepEqual(await companion.open("v=0\r\n", "Europe/Paris"), {
+    id: "session-1",
+    sdp: "v=0\r\n",
+  });
+  assert.equal(await companion.mute("session-1", true), true);
+  await companion.close("session-1");
+  assert.equal(pairing.token, "rotated");
+  assert.deepEqual(
+    requests.map(({ url, method, headers }) => [
+      url,
+      method,
+      headers.authorization,
+    ]),
+    [
+      [`${origin}/pair`, "POST", undefined],
+      [`${origin}/sessions`, "POST", "Bearer first"],
+      [`${origin}/sessions/session-1/events`, "POST", "Bearer rotated"],
+      [`${origin}/sessions/session-1`, "DELETE", "Bearer rotated"],
+    ],
+  );
+  assert.ok(requests.every(({ redirect }) => redirect === "error"));
+  assert.deepEqual(JSON.parse(requests[0].body), {
+    code: "one-time",
+    name: "Desktop test fixture",
+  });
+  assert.deepEqual(JSON.parse(requests[1].body), {
+    sdp: "v=0\r\n",
+    timeZone: "Europe/Paris",
+  });
+  assert.deepEqual(JSON.parse(requests[2].body), { type: "mute" });
+});

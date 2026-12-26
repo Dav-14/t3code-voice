@@ -1,0 +1,71 @@
+name: desktop
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "companion/src/**"
+      - "companion/test/unit/**"
+      - ".github/workflows/desktop.yml"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: desktop
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+  build:
+    name: Build (${{ matrix.os }} ${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - os: macos-15
+            platform: darwin
+            arch: arm64
+          - os: macos-15
+            platform: darwin
+            arch: x64
+          - os: windows-2025
+            platform: win32
+            arch: x64
+          - os: windows-2025
+            platform: win32
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      T3_VOICE_BUILD_PLATFORM: ${{ matrix.platform }}
+      T3_VOICE_BUILD_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - shell: bash
+        run: tar -czf "t3-voice-${T3_VOICE_BUILD_PLATFORM}-${T3_VOICE_BUILD_ARCH}.tar.gz" -C out "T3 Voice-${T3_VOICE_BUILD_PLATFORM}-${T3_VOICE_BUILD_ARCH}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: t3-voice-${{ matrix.platform }}-${{ matrix.arch }}
+          path: desktop/t3-voice-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
