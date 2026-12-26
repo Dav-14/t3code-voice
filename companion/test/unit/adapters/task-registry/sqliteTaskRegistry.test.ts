@@ -92,7 +92,8 @@ describe("SQLite task registry", () => {
     SqliteTaskRegistry.open(path).close();
     // The schema as it was then: version 3, with a "long" column and no "billing" column.
     const db = new DatabaseSync(path);
-    db.exec(`ALTER TABLE usage_records DROP COLUMN billing;
+    db.exec(`DROP TABLE assistant_transcripts;
+      ALTER TABLE usage_records DROP COLUMN billing;
       DROP TABLE task_summaries;
       CREATE TABLE task_summaries (
         thread_id TEXT NOT NULL,
@@ -184,7 +185,8 @@ describe("SQLite task registry", () => {
     SqliteTaskRegistry.open(path).close();
     // As the registry of #39 left it: four migrations, no "billing" column.
     const db = new DatabaseSync(path);
-    db.exec(`ALTER TABLE usage_records DROP COLUMN billing;
+    db.exec(`DROP TABLE assistant_transcripts;
+      ALTER TABLE usage_records DROP COLUMN billing;
       INSERT INTO usage_records (session_id, engine, day, started_at, minutes, estimated_cost_usd)
       VALUES ('s0', 'gpt-live-1', '2026-10-25', '2026-10-25T10:00:00.000Z', 2, 0.1);
       PRAGMA user_version = 4;`);
@@ -202,7 +204,8 @@ describe("SQLite task registry", () => {
     old.close();
     // As the registry of #22 left it: two migrations, and summaries with a "long" column.
     const db = new DatabaseSync(path);
-    db.exec(`DROP TABLE usage_records;
+    db.exec(`DROP TABLE assistant_transcripts;
+      DROP TABLE usage_records;
       ALTER TABLE task_summaries ADD COLUMN long TEXT NOT NULL DEFAULT '';
       PRAGMA user_version = 2;`);
     db.close();
@@ -213,4 +216,69 @@ describe("SQLite task registry", () => {
     assert.equal(registry.followedTasks().length, 1);
     registry.close();
   });
+});
+
+describe("Assistant transcripts", () => {
+  test("survive restarts, are scoped to one device and expire at the cutoff", async () => {
+    const path = join(await privateDir(), "tasks.sqlite");
+    const first = SqliteTaskRegistry.open(path);
+    const item = { id: "session", startedAt: "2026-10-25T10:00:00.000Z", truncated: true };
+    first.saveTranscript("phone", { ...item, text: "Bonjour." });
+    first.close();
+    const registry = SqliteTaskRegistry.open(path);
+    assert.deepEqual(registry.transcripts("phone"), [item]);
+    assert.deepEqual(registry.transcript("phone", item.id), { ...item, text: "Bonjour." });
+    assert.deepEqual(registry.transcripts("other"), []);
+    assert.equal(registry.transcript("other", item.id), null);
+    assert.equal(registry.deleteTranscript("other", item.id), false);
+    registry.purgeTranscripts("2026-10-25T09:59:59.999Z");
+    assert.deepEqual(registry.transcripts("phone"), [item]);
+    registry.purgeTranscripts(item.startedAt);
+    assert.equal(registry.transcript("phone", item.id), null);
+    registry.close();
+  });
+
+  test("only the 100 latest sessions of each phone remain, newest first", async () => {
+    const registry = SqliteTaskRegistry.open(join(await privateDir(), "tasks.sqlite"));
+    const record = { startedAt: "2026-10-26T10:00:00.000Z", truncated: false, text: "OK" };
+    registry.saveTranscript("other", { ...record, id: "other" });
+    for (let i = 0; i < 101; i++) registry.saveTranscript("phone", { ...record, id: String(i) });
+    assert.equal(registry.transcripts("phone").length, 100);
+    assert.equal(registry.transcripts("phone")[0]?.id, "100");
+    assert.equal(registry.transcript("phone", "0"), null);
+    assert.equal(registry.deleteTranscript("phone", "100"), true);
+    assert.equal(registry.transcript("phone", "100"), null);
+    assert.equal(registry.transcripts("other").length, 1);
+    registry.close();
+  });
+});
+
+test("the transcript and its destination survive restart together, without backfill or redirection", async () => {
+  const path = join(await privateDir(), "tasks.sqlite");
+  const registry = SqliteTaskRegistry.open(path);
+  const old = { id: "old", startedAt: "2026-10-25T10:00:00.000Z", text: "Reply", truncated: false };
+  const item = { ...old, id: "new" };
+  const target = { name: "org/brain", key: "fingerprint" };
+  registry.saveTranscript("phone", old);
+  registry.saveTranscript("phone", item, target);
+  registry.saveTranscript("phone", item, { name: "other/brain", key: "other" });
+  registry.close();
+  const next = SqliteTaskRegistry.open(path);
+  const job = { id: item.id, deviceId: "phone", target, attempts: 0, due: 0 };
+  assert.deepEqual(next.nextExport(), job);
+  assert.equal(next.exportTarget("other", item.id), null);
+  next.finishExport(item.id, 100);
+  next.close();
+  const final = SqliteTaskRegistry.open(path);
+  assert.deepEqual(final.nextExport(), { ...job, due: 100, attempts: 1 });
+  final.finishExport(item.id, null);
+  assert.equal(final.nextExport(), null);
+  assert.deepEqual(final.exportTarget("phone", item.id), target);
+  final.saveTranscript("phone", { ...item, id: "pending" }, target);
+  final.deleteTranscript("phone", "pending");
+  assert.equal(final.nextExport(), null);
+  final.saveTranscript("phone", { ...item, id: "expired" }, target);
+  final.purgeTranscripts(item.startedAt);
+  assert.equal(final.nextExport(), null);
+  final.close();
 });

@@ -20,7 +20,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "test": "node --test \"test/unit/**/*.test.ts\"",
+    "test": "node --test \"test/unit/**/*.test.ts\" \"test/unit/*.test.mjs\"",
     "test:integration": "node --test --test-concurrency=1 \"test/integration/**/*.test.ts\"",
     "t3-voice": "node src/main.ts"
   },

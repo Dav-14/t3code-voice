@@ -46,16 +46,21 @@ function readingOf(limits: WireJson): PlanQuotaReading {
   const snapshot = limits?.rateLimitsByLimitId?.codex ?? limits?.rateLimits;
   const reachedType = snapshot?.rateLimitReachedType;
   return {
-    // Codex sends the 5-hour window as `primary` and the week as `secondary`.
-    fiveHourPercentLeft: percentLeft(snapshot?.primary),
-    weekPercentLeft: percentLeft(snapshot?.secondary),
+    lowestRemainingPercent: lowestRemainingPercent(snapshot),
     // Codex says null means "unknown": only an explicit true lets voice draw from the plan.
     limitReached:
       limits?.ordinaryUsageAllowed !== true || (reachedType !== null && reachedType !== undefined),
   };
 }
 
-function percentLeft(window: WireJson): number | null {
-  if (typeof window?.usedPercent !== "number") return null;
-  return Math.min(100, Math.max(0, 100 - window.usedPercent));
+function lowestRemainingPercent(snapshot: WireJson): number | null {
+  // Primary can be the weekly window on accounts that report only one limit.
+  let lowest: number | null = null;
+  for (const window of [snapshot?.primary, snapshot?.secondary]) {
+    if (window === null || window === undefined) continue;
+    const { usedPercent } = window;
+    if (!Number.isFinite(usedPercent) || usedPercent < 0 || usedPercent > 100) return null;
+    lowest = Math.min(lowest ?? 100, 100 - usedPercent);
+  }
+  return lowest;
 }

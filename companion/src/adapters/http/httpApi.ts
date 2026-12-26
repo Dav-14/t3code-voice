@@ -3,6 +3,7 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { type AddressInfo, isIPv6 } from "node:net";
+import type { DeviceRepositories } from "../../core/deviceRepositories.ts";
 import type { DevicePairing } from "../../core/pairing.ts";
 import { type RateDecision, RateLimiter } from "../../core/rateLimiter.ts";
 import { scrubSecrets } from "../../core/secrets.ts";
@@ -16,6 +17,7 @@ export interface RateLimit {
 
 export interface HttpApiOptions extends ApiServerOptions {
   auth: DeviceAuth;
+  repositories: DeviceRepositories;
   devicePairing: DevicePairing;
   limits?: { perIp: RateLimit; perDevice: RateLimit };
   /** Current time in milliseconds; injectable for tests. */
@@ -93,14 +95,143 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       response.setHeader("cache-control", "no-store");
     }
 
+    const deviceId = authentication.device.id;
     switch (route) {
+      case "GET /repositories":
+      case "PUT /repositories": {
+        if (options.repositories.managedByServer)
+          return sendJson(response, 404, { error: "not_found" });
+        response.setHeader("cache-control", "no-store");
+        try {
+          if (request.method === "GET") {
+            const result = await options.repositories.read(deviceId);
+            return result ? sendJson(response, 200, result) : unauthorized(response);
+          }
+          if (!(await options.repositories.save(deviceId, await readJson(request))))
+            return sendJson(response, 400, { error: "invalid_repository" });
+          response.writeHead(204);
+          return response.end();
+        } catch {
+          return sendJson(response, 503, { error: "repositories_unavailable" });
+        }
+      }
+      case "GET /voice-settings": {
+        response.setHeader("cache-control", "no-store");
+        const result = await options.preferences.read(deviceId);
+        return result ? sendJson(response, 200, result) : unauthorized(response);
+      }
+      case "PUT /voice-settings": {
+        const saved = await options.preferences.save(deviceId, await readJson(request, 8192));
+        if (!saved) return sendJson(response, 400, { error: "invalid_voice_settings" });
+        response.writeHead(204);
+        return response.end();
+      }
       case "POST /sessions":
         return openSession(request, response, authentication.device.id);
       case "GET /activity": {
         const activity = options.activity();
         if (activity === null) return sendJson(response, 503, { error: "t3_unavailable" });
-        return sendJson(response, 200, activity);
+        const name = (await options.preferences.current(deviceId))?.assistantName;
+        response.setHeader("cache-control", "no-store");
+        return sendJson(response, 200, name ? { ...activity, assistantName: name } : activity);
       }
+    }
+    if (path === "/voice-preview" || path.startsWith("/voice-preview/")) {
+      response.setHeader("cache-control", "no-store");
+      const sessions = options.voiceSessions;
+      if (route === "POST /voice-preview") {
+        const body = await readJson(request, MAX_OFFER_BYTES);
+        if (!previewAudio(body?.sdp)) return sendJson(response, 400, { error: "invalid_offer" });
+        if (typeof body.voice !== "string" || Object.keys(body).length !== 2)
+          return sendJson(response, 400, { error: "invalid_voice" });
+        const result = await sessions.openPreview(deviceId, body.sdp, body.voice);
+        switch (result.status) {
+          case "opened":
+            if (response.destroyed) {
+              await sessions.closePreview(deviceId, result.sessionId);
+              return;
+            }
+            return sendJson(response, 201, { sessionId: result.sessionId, sdp: result.sdpAnswer });
+          case "busy":
+            return sendJson(response, 409, { error: "session_active" });
+          case "invalid_voice":
+            return sendJson(response, 400, { error: "invalid_voice" });
+          case "unavailable":
+            return sendJson(response, 503, { error: "preview_unavailable" });
+        }
+      }
+      const match = /^\/voice-preview\/([A-Za-z0-9_-]{1,64})(\/play)?$/.exec(path);
+      if (match?.[1]) {
+        const id = match[1];
+        if (match[2] && request.method === "POST") {
+          if (hasBody(request)) return sendJson(response, 400, { error: "unexpected_body" });
+          const playback = await sessions.playPreview(deviceId, id);
+          if (playback === "failed")
+            return sendJson(response, 503, { error: "preview_unavailable" });
+          if (playback === "played") {
+            response.writeHead(204);
+            return response.end();
+          }
+        }
+        if (
+          !match[2] &&
+          request.method === "DELETE" &&
+          (await sessions.closePreview(deviceId, id))
+        ) {
+          response.writeHead(204);
+          return response.end();
+        }
+      }
+      return sendJson(response, 404, { error: "not_found" });
+    }
+    if (path === "/transcripts" || path.startsWith("/transcripts/")) {
+      response.setHeader("cache-control", "no-store");
+      const history = options.voiceSessions;
+      if (route === "GET /transcripts") {
+        return sendJson(response, 200, { transcripts: history.transcripts(deviceId) });
+      }
+      const exportId = /^\/transcripts\/([A-Za-z0-9_-]{1,64})\/export$/.exec(path)?.[1];
+      if (exportId && request.method === "POST") {
+        if (hasBody(request)) return sendJson(response, 400, { error: "unexpected_body" });
+        const transcript = history.transcript(deviceId, exportId);
+        if (!transcript) return sendJson(response, 404, { error: "not_found" });
+        const archive = await options.repositories.archive(
+          deviceId,
+          history.exportTarget(deviceId, exportId),
+        );
+        if (!archive) return sendJson(response, 503, { error: "export_disabled" });
+        try {
+          const exported = await archive.save(transcript, () =>
+            history.canPublish(deviceId, exportId),
+          );
+          if (exported === "gone") return sendJson(response, 404, { error: "not_found" });
+          if (exported === "conflict") return sendJson(response, 409, { error: "export_conflict" });
+          history.markExported(deviceId, exportId);
+        } catch {
+          log(
+            "t3-voice: cannot archive transcript. Check the export directory permissions and space.",
+          );
+          return sendJson(response, 503, { error: "export_unavailable" });
+        }
+        response.writeHead(204);
+        return response.end();
+      }
+      const id = /^\/transcripts\/([A-Za-z0-9_-]{1,64})$/.exec(path)?.[1];
+      if (id && request.method === "GET") {
+        const transcript = history.transcript(deviceId, id);
+        if (transcript)
+          return sendJson(response, 200, {
+            ...transcript,
+            exportAvailable:
+              (await options.repositories.archive(deviceId, history.exportTarget(deviceId, id))) !==
+              undefined,
+          });
+      }
+      if (id && request.method === "DELETE" && history.deleteTranscript(deviceId, id)) {
+        response.writeHead(204);
+        return response.end();
+      }
+      return sendJson(response, 404, { error: "not_found" });
     }
     const eventsOf = /^\/sessions\/([A-Za-z0-9_-]{1,64})\/events$/.exec(path)?.[1];
     if (request.method === "POST" && eventsOf !== undefined) {
@@ -123,7 +254,16 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       return sendJson(response, 400, { error: "invalid_offer" });
     }
     const timeZone = typeof body?.timeZone === "string" ? body.timeZone : null;
-    const result = await options.voiceSessions.open(deviceId, { sdpOffer, timeZone });
+    const settings = await options.preferences.current(deviceId);
+    if (!settings) return unauthorized(response);
+    const repositories = await options.repositories.forSession(deviceId);
+    if (!repositories) return sendJson(response, 503, { error: "repositories_unavailable" });
+    const result = await options.voiceSessions.open(deviceId, {
+      sdpOffer,
+      timeZone,
+      settings,
+      ...repositories,
+    });
     switch (result.status) {
       case "opened":
         response.writeHead(201, {
@@ -196,6 +336,35 @@ async function readJson(request: IncomingMessage, maxBytes = MAX_BODY_BYTES): Pr
   } catch {
     return null;
   }
+}
+
+function hasBody(request: IncomingMessage) {
+  return (
+    request.headers["transfer-encoding"] !== undefined ||
+    Number(request.headers["content-length"] ?? 0) !== 0
+  );
+}
+
+// One audio track, no data channel. Older clients only receive. New clients send
+// synthetic silence to drive Codex playback. SDP cannot verify the audio contents.
+function previewAudio(offer: unknown): offer is string {
+  if (typeof offer !== "string" || /\r(?!\n)|\0/.test(offer)) return false;
+  const lines = offer.split(/\r?\n/);
+  if (lines[0] !== "v=0") return false;
+  let audio = false;
+  let receive = false;
+  for (const line of lines) {
+    if (line !== line.trimStart()) return false;
+    if (/^m=/i.test(line)) {
+      if (audio || !line.startsWith("m=audio ")) return false;
+      audio = true;
+    }
+    if (/^a=(sendonly|sendrecv|inactive|recvonly)/i.test(line)) {
+      if (!audio || receive || (line !== "a=recvonly" && line !== "a=sendrecv")) return false;
+      receive = true;
+    }
+  }
+  return receive;
 }
 
 function deviceName(value: unknown): string {

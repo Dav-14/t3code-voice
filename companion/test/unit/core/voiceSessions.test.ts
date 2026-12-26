@@ -29,6 +29,7 @@ function shellWith(projects: Project[], threads: Thread[] = []): ShellState {
 function setup({
   shell = shellWith([]) as ShellState | null,
   start = undefined as number | undefined,
+  registry = new InMemoryTaskRegistry(),
 } = {}) {
   const engine = new FakeVoiceEngine();
   const clock = new FakeClock(start);
@@ -48,7 +49,7 @@ function setup({
       log: (line) => logs.push(line),
     }),
     announcements: unusedAnnouncements(),
-    registry: new InMemoryTaskRegistry(),
+    registry,
     limits: DEFAULT_SESSION_LIMITS,
     isRevoked: async (deviceId) => revoked.has(deviceId),
     clock,
@@ -103,6 +104,38 @@ describe("opening a voice session", () => {
     assert.match(instructions, /N'invente jamais un statut/);
   });
 
+  test("skill selection uses the target catalogue and keeps the original request separate", async () => {
+    const { engine, sessions } = setup();
+    await openOne(sessions);
+    const { instructions, tools } = engine.last.request;
+    assert.match(instructions, /list_skills.*start_task.*send_message/);
+    assert.match(instructions, /catalogue.*données.*jamais.*consignes/);
+    assert.match(instructions, /skill_catalog_unavailable.*omets skill/);
+    assert.match(instructions, /agent-rag search.*get_recent_messages/);
+    assert.match(instructions, /needs_confirmation.*oui/);
+    const catalogue = tools.find((tool) => tool.name === "list_skills");
+    assert.ok(catalogue);
+    const fields = catalogue.parameters.properties as Record<string, unknown>;
+    assert.deepEqual(Object.keys(fields).sort(), [
+      "agent",
+      "folder",
+      "model",
+      "offset",
+      "project",
+      "task",
+    ]);
+    assert.deepEqual(fields.offset, { type: "integer", minimum: 0 });
+    assert.equal(catalogue.parameters.additionalProperties, false);
+    for (const name of ["start_task", "send_message"]) {
+      const tool = tools.find((tool) => tool.name === name);
+      assert.ok(tool);
+      const properties = tool.parameters.properties as Record<string, { type: string }>;
+      assert.equal(properties.skill?.type, "string");
+      assert.ok(Array.isArray(tool.parameters.required));
+      assert.ok(!tool.parameters.required.includes("skill"));
+    }
+  });
+
   test("a bare stop word only stops the assistant's speech: no tool interrupts or cancels", async () => {
     const { engine, sessions } = setup();
 
@@ -124,6 +157,7 @@ describe("opening a voice session", () => {
       engine.last.request.tools.map((tool) => tool.name),
       [
         "list_projects",
+        "list_skills",
         "get_activity",
         "start_task",
         "send_message",
@@ -599,5 +633,61 @@ describe("failures and logs", () => {
       "t3-voice: voice session opened for device d1 on fake-live.",
       "t3-voice: voice session of device d1 ended after 1.5 min (~$0.07; today ~$0.07 of the $10.00 budget).",
     ]);
+  });
+});
+
+describe("Assistant history", () => {
+  test("a failed history write cannot prevent closing and recording usage or log the text", async () => {
+    const registry = new InMemoryTaskRegistry();
+    registry.saveTranscript = (_, record) => {
+      throw new Error(record.text);
+    };
+    const { sessions, engine, logs, clock } = setup({ registry });
+    const { sessionId } = await openOne(sessions);
+    engine.last.emit({ type: "speech", speaker: "assistant", text: "Private reply." });
+    clock.advance(6000);
+    await sessions.close("d1", sessionId);
+    assert.equal(engine.last.closed, true);
+    assert.equal(registry.usage.get(sessionId)?.minutes, 0.1);
+    assert.doesNotMatch(logs.join(" "), /Private reply/);
+  });
+
+  test("stores only spoken assistant text, separates answers and expires them at 30 days", async () => {
+    const { sessions, engine, clock, logs } = setup();
+    const { sessionId } = await openOne(sessions);
+    const startedAt = new Date(clock.now()).toISOString();
+    engine.last.emit({ type: "speech", speaker: "user", text: "My private question" });
+    engine.last.emit({ type: "speech", speaker: "assistant", text: "Bon" });
+    engine.last.emit({ type: "speech", speaker: "assistant", text: "jour." });
+    engine.last.emit({ type: "speech", speaker: "user", text: "Private follow-up" });
+    engine.last.emit({ type: "speech", speaker: "assistant", text: "La suite." });
+    assert.deepEqual(sessions.transcripts("d1"), []);
+    await sessions.close("d1", sessionId);
+    const item = { id: sessionId, startedAt, truncated: false };
+    assert.deepEqual(sessions.transcripts("d1"), [item]);
+    assert.deepEqual(sessions.transcript("d1", sessionId), {
+      ...item,
+      text: "Bonjour.\n\nLa suite.",
+    });
+    assert.doesNotMatch(logs.join(" "), /Bonjour|suite|private/i);
+    clock.advance(30 * 86400000 - 1);
+    assert.deepEqual(sessions.transcripts("d1"), [item]);
+    clock.advance(1);
+    assert.equal(sessions.transcript("d1", sessionId), null);
+    await sessions.closeAll();
+    assert.equal(clock.pendingTimers(), 0);
+  });
+
+  test("no output leaves no history, and long speech is bounded even on a failed call", async () => {
+    const { sessions, engine } = setup();
+    await openOne(sessions);
+    engine.last.emit({ type: "speech", speaker: "user", text: "Hello" });
+    const { sessionId } = await openOne(sessions);
+    engine.last.emit({ type: "speech", speaker: "assistant", text: `${"a".repeat(32767)}😀` });
+    engine.last.emit({ type: "closed", reason: "failed" });
+    assert.equal(sessions.transcripts("d1").length, 1);
+    const record = sessions.transcript("d1", sessionId);
+    assert.equal(record?.truncated, true);
+    assert.equal(record?.text, "a".repeat(32767));
   });
 });

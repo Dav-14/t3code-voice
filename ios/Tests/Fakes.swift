@@ -64,7 +64,10 @@ final class FakeVoiceCall: VoiceCall {
     private(set) var muted = false
     private var onEvent: (@MainActor (VoiceCallEvent) async -> Void)?
 
-    func start(onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String {
+    private(set) var isPreviewCall = false
+
+    func start(isPreviewCall: Bool, onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String {
+        self.isPreviewCall = isPreviewCall
         self.onEvent = onEvent
         if let startError { throw startError }
         return offer

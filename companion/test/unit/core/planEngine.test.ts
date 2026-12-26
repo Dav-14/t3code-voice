@@ -16,22 +16,19 @@ import {
   FakePushSender,
   FakeVoiceEngine,
   InMemoryTaskRegistry,
+  settle,
   unusedVoiceTasks,
 } from "../fakePorts.ts";
 
 const MINUTE = 60_000;
 const TODAY = "2026-10-26";
 
-function quota(fiveHour: number | null, week: number | null, limitReached = false) {
-  return {
-    fiveHourPercentLeft: fiveHour,
-    weekPercentLeft: week,
-    limitReached,
-  } satisfies PlanQuotaReading;
+function quota(lowestRemainingPercent: number | null, limitReached = false): PlanQuotaReading {
+  return { lowestRemainingPercent, limitReached };
 }
 
 function setup({
-  reading = quota(80, 90) as PlanQuotaReading | "unreadable",
+  reading = quota(80) as PlanQuotaReading | "unreadable",
   withApiEngine = true,
   usage = [] as UsageRecord[],
 } = {}) {
@@ -58,7 +55,12 @@ function setup({
   });
   const sessions = new VoiceSessionManager({
     engine: withApiEngine ? apiEngine : null,
-    plan: { engine: planEngine, quota: planQuota, minPercentLeft: 20 },
+    plan: {
+      listVoices: async () => ["rose"],
+      engine: planEngine,
+      quota: planQuota,
+      minPercentLeft: 20,
+    },
     shell: () => shell,
     tasks: unusedVoiceTasks(clock),
     announcements,
@@ -83,7 +85,7 @@ function setup({
 
 describe("picking the engine when a session opens", () => {
   test("opens on the plan engine when 20 % or more of the quota is left", async () => {
-    const { apiEngine, planEngine, open } = setup({ reading: quota(20, 35) });
+    const { apiEngine, planEngine, open } = setup({ reading: quota(20) });
     const result = await open();
     assert.equal(result.status, "opened");
     assert.equal(planEngine.sessions.length, 1);
@@ -91,8 +93,8 @@ describe("picking the engine when a session opens", () => {
     assert.equal(apiEngine.sessions.length, 0);
   });
 
-  test("opens on the API engine when the lower of the two limits is under 20 %", async () => {
-    const { apiEngine, planEngine, logs, open } = setup({ reading: quota(90, 19) });
+  test("opens on the API engine when the lowest remaining quota is under 20 %", async () => {
+    const { apiEngine, planEngine, logs, open } = setup({ reading: quota(19) });
     const result = await open();
     assert.equal(result.status, "opened");
     assert.equal(apiEngine.sessions.length, 1);
@@ -101,14 +103,14 @@ describe("picking the engine when a session opens", () => {
   });
 
   test("opens on the API engine when the plan says a limit is reached", async () => {
-    const { apiEngine, planEngine, open } = setup({ reading: quota(60, 60, true) });
+    const { apiEngine, planEngine, open } = setup({ reading: quota(60, true) });
     await open();
     assert.equal(apiEngine.sessions.length, 1);
     assert.equal(planEngine.sessions.length, 0);
   });
 
-  test("opens on the API engine when the plan reports only one of its two limits", async () => {
-    const { apiEngine, planEngine, open } = setup({ reading: quota(80, null) });
+  test("opens on the API engine when the plan reports no usable quota", async () => {
+    const { apiEngine, planEngine, open } = setup({ reading: quota(null) });
     await open();
     assert.equal(apiEngine.sessions.length, 1);
     assert.equal(planEngine.sessions.length, 0);
@@ -139,7 +141,7 @@ describe("picking the engine when a session opens", () => {
   });
 
   test("answers unavailable without an API key when the plan engine cannot be used", async () => {
-    const { open } = setup({ withApiEngine: false, reading: quota(10, 50) });
+    const { open } = setup({ withApiEngine: false, reading: quota(10) });
     const result = await open();
     assert.equal(result.status, "unavailable");
   });
@@ -166,7 +168,7 @@ describe("the daily budget with a plan engine", () => {
   });
 
   test("no session opens when the budget is spent and the plan engine cannot be used", async () => {
-    const { apiEngine, open } = setup({ usage: [apiUsage(10)], reading: quota(5, 50) });
+    const { apiEngine, open } = setup({ usage: [apiUsage(10)], reading: quota(5) });
     const result = await open();
     assert.equal(result.status, "budget_reached");
     assert.equal(apiEngine.sessions.length, 0);
@@ -202,7 +204,7 @@ describe("the daily budget with a plan engine", () => {
     // On GPT-Live, at $0.05 per minute, 300 minutes would cost $15: over the $10 budget.
     clock.advance(300 * MINUTE);
     await sessions.close("d1", (first as { sessionId: string }).sessionId);
-    planQuota.reading = quota(10, 50);
+    planQuota.reading = quota(10);
     const second = await open("d1");
     assert.equal(second.status, "opened");
     assert.equal(apiEngine.sessions.length, 1);
@@ -215,4 +217,144 @@ describe("the daily budget with a plan engine", () => {
     assert.equal(planEngine.last.closed, false);
     assert.deepEqual(planEngine.last.spoken, []);
   });
+});
+
+describe("Codex voice preview", () => {
+  test("waits for the phone and plays a single fixed sample, without history or project access", async () => {
+    const { sessions, planEngine, apiEngine, clock } = setup();
+    const result = await sessions.openPreview("d1", "offer", "rose");
+    assert.equal(result.status, "opened");
+    const { sessionId } = result;
+    const preview = planEngine.last;
+    assert.equal(preview.request.codexVoice, "rose");
+    assert.equal(preview.request.preview, true);
+    assert.deepEqual(preview.request.tools, []);
+    assert.doesNotMatch(preview.request.instructions, /Joombo/);
+    assert.deepEqual(preview.spoken, []);
+    assert.equal(await sessions.playPreview("d2", sessionId), "missing");
+    assert.equal(await sessions.closePreview("d2", sessionId), false);
+    assert.equal((await sessions.openPreview("d1", "other", "")).status, "busy");
+    assert.deepEqual(
+      await Promise.all([
+        sessions.playPreview("d1", sessionId),
+        sessions.playPreview("d1", sessionId),
+      ]),
+      ["played", "played"],
+    );
+    assert.deepEqual(preview.spoken, ["Bonjour, voici ma voix. Tu veux qu’on commence ?"]);
+    preview.emit({ type: "speech", speaker: "assistant", text: "Sample" });
+    clock.advance(14_999);
+    await settle();
+    assert.equal(preview.closed, false);
+    clock.advance(1);
+    await settle();
+    assert.equal(preview.closed, true);
+    assert.equal(await sessions.playPreview("d1", sessionId), "missing");
+    assert.deepEqual(sessions.transcripts("d1"), []);
+    assert.equal(apiEngine.sessions.length, 0);
+  });
+
+  test("rejects unavailable voices, low or unreadable quota and engine failure without API fallback", async () => {
+    const { sessions, planEngine, apiEngine, planQuota } = setup();
+    assert.equal((await sessions.openPreview("d1", "offer", "unknown")).status, "invalid_voice");
+    for (const reading of [quota(19), quota(80, true), "unreadable" as const]) {
+      planQuota.reading = reading;
+      assert.equal((await sessions.openPreview("d1", "offer", "")).status, "unavailable");
+    }
+    planQuota.reading = quota(20);
+    planEngine.failNextOpen = true;
+    assert.equal((await sessions.openPreview("d1", "offer", "")).status, "unavailable");
+    assert.equal(apiEngine.sessions.length + planEngine.sessions.length, 0);
+  });
+
+  test("a conversation takes priority and cannot be displaced by a preview", async () => {
+    const { sessions, open, planEngine } = setup();
+    const [preview, conversation] = await Promise.all([
+      sessions.openPreview("d1", "offer", ""),
+      open(),
+    ]);
+    assert.equal(preview.status, "opened");
+    assert.equal(conversation.status, "opened");
+    assert.equal(planEngine.sessions[0]?.closed, true);
+    assert.equal((await sessions.openPreview("d1", "offer", "")).status, "busy");
+    assert.equal(planEngine.last.closed, false);
+  });
+
+  test("failed playback, remote closure and shutdown release the preview", async () => {
+    const { sessions, planEngine, clock } = setup();
+    const preview = await sessions.openPreview("d1", "offer", "");
+    assert.equal(preview.status, "opened");
+    planEngine.last.speak = async () => {
+      throw new Error("failed");
+    };
+    assert.equal(await sessions.playPreview("d1", preview.sessionId), "failed");
+    assert.equal(planEngine.last.closed, true);
+    await sessions.openPreview("d1", "offer", "");
+    planEngine.last.emit({ type: "closed", reason: "failed" });
+    assert.equal((await sessions.openPreview("d1", "offer", "")).status, "opened");
+    await sessions.closeAll();
+    assert.equal(planEngine.last.closed, true);
+    assert.equal(clock.pendingTimers(), 0);
+    assert.equal((await sessions.openPreview("d1", "offer", "")).status, "unavailable");
+  });
+});
+
+test("shutdown while opening a preview closes the late answer", async () => {
+  const { planEngine, sessions, clock } = setup();
+  let release = () => {};
+  planEngine.answerGate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const opening = sessions.openPreview("d1", "offer", "");
+  await settle();
+  const stopping = sessions.closeAll();
+  release();
+  await stopping;
+  assert.equal((await opening).status, "unavailable");
+  assert.equal(planEngine.last.closed, true);
+  assert.equal(clock.pendingTimers(), 0);
+});
+
+test("the selected local skills path reaches only Codex", async () => {
+  const { sessions, apiEngine, planEngine, planQuota } = setup();
+  const request = { sdpOffer: "offer", timeZone: null, skillsDirectory: "/private/reviewed" };
+  assert.equal((await sessions.open("d1", request)).status, "opened");
+  assert.equal(planEngine.last.request.skillsDirectory, request.skillsDirectory);
+  planQuota.reading = quota(1);
+  assert.equal((await sessions.open("d1", request)).status, "opened");
+  assert.ok(!JSON.stringify(apiEngine.last.request).includes(request.skillsDirectory));
+});
+
+test("the Codex archive replaces the automatic assistant-only export and keeps phone history", async () => {
+  const { sessions, planEngine, registry } = setup();
+  const open = planEngine.openSession.bind(planEngine);
+  planEngine.openSession = async (request, onEvent) =>
+    Object.assign(await open(request, onEvent), { archivesConversation: true });
+  const result = await sessions.open("d1", {
+    sdpOffer: "offer",
+    timeZone: null,
+    archiveVoice: true,
+  });
+  assert.equal(result.status, "opened");
+  assert.equal(planEngine.last.request.archiveVoice, true);
+  planEngine.last.emit({ type: "speech", speaker: "assistant", text: "Bonjour" });
+  await sessions.close("d1", result.sessionId);
+  assert.equal(registry.transcript("d1", result.sessionId)?.text, "Bonjour");
+  assert.equal(registry.exportTarget("d1", result.sessionId), null);
+});
+
+test("API fallback keeps history without publishing a partial sidecar transcript", async () => {
+  const { sessions, planQuota, apiEngine, registry } = setup();
+  planQuota.reading = quota(1);
+  const result = await sessions.open("d1", {
+    sdpOffer: "offer",
+    timeZone: null,
+    archiveVoice: true,
+  });
+  assert.equal(result.status, "opened");
+  assert.equal(apiEngine.last.request.archiveVoice, undefined);
+  apiEngine.last.emit({ type: "speech", speaker: "assistant", text: "Bonjour" });
+  await sessions.close("d1", result.sessionId);
+  assert.equal(registry.transcript("d1", result.sessionId)?.text, "Bonjour");
+  assert.equal(registry.exportTarget("d1", result.sessionId), null);
 });

@@ -1,6 +1,32 @@
 // The HTTP API as `t3-voice serve` starts it.
 
+import type { AssistantTranscript, ExportTarget, TranscriptSummary } from "./taskRegistry.ts";
+
+export interface VoiceSettings {
+  assistantName?: string;
+  verbosity: "minimal" | "concise" | "detailed";
+  instructions: string;
+  codexModel: string;
+  codexReasoningEffort: string;
+  codexVoice: string;
+}
+
+export interface VoiceModel {
+  model: string;
+  efforts: string[];
+}
+
 export interface ApiServerOptions {
+  preferences: {
+    current(id: string): Promise<VoiceSettings | null>;
+    read(id: string): Promise<{
+      settings: VoiceSettings;
+      defaults: VoiceSettings;
+      models: VoiceModel[];
+      voices: string[];
+    } | null>;
+    save(id: string, value: unknown): Promise<boolean>;
+  };
   host: string;
   port: number;
   /** Header a local proxy sets to the caller's IP, e.g. "cf-connecting-ip". */
@@ -32,7 +58,22 @@ export interface ActivityItem {
 }
 
 /** Voice sessions, as the HTTP API opens and ends them for a paired device. */
+export type OpenPreviewResult =
+  | { status: "opened"; sessionId: string; sdpAnswer: string }
+  | { status: "busy" | "invalid_voice" | "unavailable" };
+
+export type PreviewPlayback = "played" | "failed" | "missing";
+
 export interface VoiceSessions {
+  openPreview(deviceId: string, sdpOffer: string, voice: string): Promise<OpenPreviewResult>;
+  playPreview(deviceId: string, sessionId: string): Promise<PreviewPlayback>;
+  closePreview(deviceId: string, sessionId: string): Promise<boolean>;
+  canPublish(deviceId: string, id: string): Promise<boolean>;
+  markExported(deviceId: string, id: string): void;
+  exportTarget(deviceId: string, id: string): ExportTarget | null;
+  transcripts(deviceId: string): TranscriptSummary[];
+  transcript(deviceId: string, id: string): AssistantTranscript | null;
+  deleteTranscript(deviceId: string, id: string): boolean;
   /**
    * Opens a session for the device with its SDP offer. A session the device still has open
    * is closed first: a device has one session at most.
@@ -48,6 +89,10 @@ export interface VoiceSessions {
 export type SessionEvent = "mute" | "unmute";
 
 export interface OpenSessionRequest {
+  archiveVoice?: boolean;
+  exportTarget?: ExportTarget;
+  skillsDirectory?: string;
+  settings?: VoiceSettings;
   /** The iPhone's WebRTC SDP offer. */
   sdpOffer: string;
   /** The device's IANA time zone ("Europe/Paris"), for "today"; null for the server's own. */

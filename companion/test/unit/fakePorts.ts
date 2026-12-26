@@ -19,6 +19,7 @@ import type {
   TaskSummary,
 } from "../../src/ports/summarizer.ts";
 import {
+  type AgentSkill,
   type LaunchThreadRequest,
   type Project,
   type ReadThreadOptions,
@@ -36,7 +37,14 @@ import {
   type ThreadMessage,
   type ThreadPage,
 } from "../../src/ports/t3Backend.ts";
-import type { FollowedTask, TaskRegistry, UsageRecord } from "../../src/ports/taskRegistry.ts";
+import type {
+  AssistantTranscript,
+  ExportJob,
+  ExportTarget,
+  FollowedTask,
+  TaskRegistry,
+  UsageRecord,
+} from "../../src/ports/taskRegistry.ts";
 import {
   type VoiceBilling,
   type VoiceEngine,
@@ -131,6 +139,13 @@ export class FakeT3Backend implements T3Backend {
   }
   async getConfig(): Promise<T3Config> {
     return this.config;
+  }
+  skills: AgentSkill[] | Error = [];
+  readonly skillRequests: Array<{ projectId: string } | { threadId: string }> = [];
+  async listSkills(scope: { projectId: string } | { threadId: string }): Promise<AgentSkill[]> {
+    this.skillRequests.push(scope);
+    if (this.skills instanceof Error) throw this.skills;
+    return this.skills;
   }
   async inspectRepository(path: string): Promise<RepositoryInfo> {
     return this.repositories.get(path) ?? { isGitRepository: true, defaultBranch: "main" };
@@ -340,8 +355,7 @@ export class FakeVoiceEngine implements VoiceEngine {
 /** A plan quota that reads what the test sets, or fails like an unreadable quota. */
 export class FakePlanQuota implements PlanQuota {
   reading: PlanQuotaReading | "unreadable" = {
-    fiveHourPercentLeft: 80,
-    weekPercentLeft: 90,
+    lowestRemainingPercent: 80,
     limitReached: false,
   };
 
@@ -395,6 +409,57 @@ export class InMemoryTaskRegistry implements TaskRegistry {
   }
   summaryOf(threadId: string, eventKey: string) {
     return this.summaries.get(`${threadId}|${eventKey}`) ?? null;
+  }
+  private history = new Map<string, AssistantTranscript[]>();
+  private jobs = new Map<string, ExportJob>();
+  private targets = new Map<string, ExportTarget>();
+  nextExport() {
+    return (
+      [...this.jobs.values()]
+        .filter((job) => this.transcript(job.deviceId, job.id))
+        .sort((a, b) => a.due - b.due)[0] ?? null
+    );
+  }
+  exportTarget(deviceId: string, id: string) {
+    return this.transcript(deviceId, id) ? (this.targets.get(id) ?? null) : null;
+  }
+  finishExport(id: string, retryAt: number | null) {
+    const job = this.jobs.get(id);
+    if (!job) return;
+    if (retryAt === null) this.jobs.delete(id);
+    else this.jobs.set(id, { ...job, due: retryAt, attempts: job.attempts + 1 });
+  }
+  saveTranscript(deviceId: string, transcript: AssistantTranscript, target?: ExportTarget) {
+    if (this.transcript(deviceId, transcript.id)) return;
+    if (target) {
+      this.targets.set(transcript.id, target);
+      this.jobs.set(transcript.id, { deviceId, id: transcript.id, target, due: 0, attempts: 0 });
+    }
+    const records = this.history.get(deviceId) ?? [];
+    this.history.set(deviceId, [transcript, ...records].slice(0, 100));
+  }
+  transcripts(deviceId: string) {
+    return (this.history.get(deviceId) ?? []).map(({ id, startedAt, truncated }) => ({
+      id,
+      startedAt,
+      truncated,
+    }));
+  }
+  transcript(deviceId: string, id: string) {
+    return this.history.get(deviceId)?.find((record) => record.id === id) ?? null;
+  }
+  deleteTranscript(deviceId: string, id: string) {
+    const records = this.history.get(deviceId) ?? [];
+    const kept = records.filter((record) => record.id !== id);
+    this.history.set(deviceId, kept);
+    return kept.length < records.length;
+  }
+  purgeTranscripts(cutoff: string) {
+    for (const [device, records] of this.history)
+      this.history.set(
+        device,
+        records.filter((record) => record.startedAt > cutoff),
+      );
   }
   /** By session id. */
   readonly usage = new Map<string, UsageRecord>();

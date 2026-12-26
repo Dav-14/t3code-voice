@@ -4,7 +4,9 @@
 // reader below tolerates missing fields and ignores unknown ones.
 
 import { LIVE_RUN_STATUSES } from "../../core/awareness.ts";
+import { scrubSecrets } from "../../core/secrets.ts";
 import type {
+  AgentSkill,
   LaunchThreadRequest,
   ModelSelection,
   Project,
@@ -81,6 +83,49 @@ export function toThread(wire: WireJson, location: "active" | "archive" = "activ
     archived: location === "archive" || wire.archivedAt != null,
     updatedAt: String(wire.updatedAt ?? ""),
   };
+}
+
+const SKILL_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9][a-zA-Z0-9_-]*)?$/;
+const PROVIDER_ID = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
+const CREDENTIAL =
+  /\b(?:github_pat_|gh[pousr]_|xox[baprs]-|sk-)[\w-]+|(?:password|token|key|secret|credential)\s*[:=]|(?:bearer|dpop)\s+(?!\[redacted\])|@/i;
+
+function skillDescription(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const text = scrubSecrets(value.replace(/\s+/gu, " ").trim());
+  // Only short prose is needed by the voice model. Leave links and paths on T3.
+  if (CREDENTIAL.test(text)) return "";
+  return text
+    .split(" ")
+    .filter((word) => !/[/\\]/.test(word))
+    .join(" ")
+    .slice(0, 240)
+    .replace(/[\uD800-\uDBFF]$/, "");
+}
+
+export function toAgentSkills(wire: WireJson): AgentSkill[] {
+  if (!Array.isArray(wire?.skills)) throw new Error("Invalid T3 skill catalogue.");
+  const skills: AgentSkill[] = [];
+  for (const skill of wire.skills) {
+    if (
+      skill?.enabled !== true ||
+      skill.userInvocationOnly === true ||
+      typeof skill.name !== "string" ||
+      skill.name.length > 128 ||
+      !SKILL_NAME.test(skill.name) ||
+      CREDENTIAL.test(skill.name) ||
+      !Array.isArray(skill.providers) ||
+      !skill.providers.length ||
+      !skill.providers.every((id: unknown) => typeof id === "string" && PROVIDER_ID.test(id))
+    )
+      continue;
+    skills.push({
+      name: skill.name,
+      description: skillDescription(skill.description),
+      providers: [...new Set<string>(skill.providers)],
+    });
+  }
+  return skills;
 }
 
 export function toConfig(wire: WireJson): T3Config {

@@ -11,7 +11,7 @@ struct FaceIDAuthenticator: Authenticator {
         do {
             return try await context.evaluatePolicy(
                 .deviceOwnerAuthentication,
-                localizedReason: "Démarrer une conversation avec T3"
+                localizedReason: "Utiliser la voix de T3"
             )
         } catch {
             return false

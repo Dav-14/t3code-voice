@@ -1,4 +1,5 @@
 import AVFoundation
+import UIKit
 import WebRTC
 
 /// One WebRTC call to the voice engine: the microphone, the audio session, and the
@@ -6,15 +7,17 @@ import WebRTC
 /// and only deactivated by `hangUp`. Mute is done in software: the microphone track sends
 /// silence, and the audio session stays as it is.
 @MainActor
-final class WebRTCCall: VoiceCall {
-    private static let factory: RTCPeerConnectionFactory = {
-        RTCInitializeSSL()
-        return RTCPeerConnectionFactory()
-    }()
+final class WebRTCCall: NSObject, VoiceCall {
+    private static let ssl = RTCInitializeSSL()
+    private static let factory = RTCPeerConnectionFactory()
+    private var previewFactory: RTCPeerConnectionFactory?
 
     private var peer: RTCPeerConnection?
     private var dataChannel: RTCDataChannel?
     private var microphone: RTCAudioTrack?
+    private var meter: CADisplayLink?
+    private var audioMeter = AudioMeter()
+    private var pendingSample: TimeInterval?
     private var routeObserver: NSObjectProtocol?
     private var muteObserver: NSObjectProtocol?
     /// WebRTC keeps only a weak reference to its delegate.
@@ -24,17 +27,24 @@ final class WebRTCCall: VoiceCall {
     private var audioActive = false
     private var routeChangeObserver: NSObjectProtocol?
 
-    func start(onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String {
-        guard await AVAudioApplication.requestRecordPermission() else { throw VoiceCallError.microphoneDenied }
+    func start(isPreviewCall: Bool, onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String {
+        if !isPreviewCall {
+            guard await AVAudioApplication.requestRecordPermission() else { throw VoiceCallError.microphoneDenied }
+        }
         do {
             // End may come while iOS asks for the microphone, or while WebRTC makes the offer.
             try stopIfHungUp()
-            try activateAudioSession()
-            let observer = CallObserver(onEvent: onEvent)
+            _ = Self.ssl
+            let observer = CallObserver(isPreviewCall: isPreviewCall, onEvent: onEvent)
             self.observer = observer
+            if isPreviewCall {
+                try activatePreview(observer: observer)
+            } else {
+                try activateAudioSession()
+                watchRouteChanges(observer: observer)
+            }
             watchHeadset(observer: observer)
             let peer = try makePeer(observer: observer)
-            watchRouteChanges(observer: observer)
             let offer = try await peer.makeOffer()
             try stopIfHungUp()
             try await peer.setLocal(offer)
@@ -53,12 +63,51 @@ final class WebRTCCall: VoiceCall {
         guard let peer else { throw VoiceCallError.failed }
         do {
             try await peer.setRemote(RTCSessionDescription(type: .answer, sdp: answer))
+            guard !hungUp, previewFactory == nil else { return }
+            let meter = CADisplayLink(target: self, selector: #selector(sampleLevels(_:)))
+            meter.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 20, preferred: 20)
+            meter.add(to: .main, forMode: .common)
+            self.meter = meter
         } catch {
             throw VoiceCallError.failed
         }
     }
 
+    /// Sample the existing WebRTC tracks while the UI is visible. No second capture session.
+    @objc private func sampleLevels(_ link: CADisplayLink) {
+        guard UIApplication.shared.applicationState == .active, let peer else { return }
+        let requestedAt = CACurrentMediaTime()
+        if let pendingSample {
+            guard requestedAt - pendingSample >= AudioMeter.staleAfter else { return }
+            observer?.report(.audioLevels(local: 0, remote: 0))
+            audioMeter = AudioMeter()
+        }
+        pendingSample = requestedAt
+        peer.statistics { [weak self] report in
+            let samples = report.statistics.compactMap { id, stat in
+                AudioMeter.Sample(id: id, type: stat.type, timestamp: stat.timestamp_us, values: stat.values)
+            }
+            Task { @MainActor [weak self] in
+                guard let self, !self.hungUp, self.pendingSample == requestedAt else { return }
+                self.pendingSample = nil
+                let now = CACurrentMediaTime()
+                guard now - requestedAt < AudioMeter.staleAfter, UIApplication.shared.applicationState == .active else {
+                    self.audioMeter = AudioMeter()
+                    self.observer?.report(.audioLevels(local: 0, remote: 0))
+                    return
+                }
+                let levels = self.audioMeter.update(samples, at: now)
+                let input = self.microphone?.isEnabled == true ? levels.local : 0
+                self.observer?.report(.audioLevels(local: input, remote: levels.remote))
+            }
+        }
+    }
+
     func setSpeaker(_ on: Bool) throws {
+        if previewFactory != nil {
+            try AVAudioSession.sharedInstance().overrideOutputAudioPort(on ? .speaker : .none)
+            return
+        }
         let audio = RTCAudioSession.sharedInstance()
         audio.lockForConfiguration()
         defer { audio.unlockForConfiguration() }
@@ -82,6 +131,7 @@ final class WebRTCCall: VoiceCall {
 
     /// Reports the AirPods taken out, and the stem pressed when iOS passes it to the app.
     private func watchHeadset(observer: CallObserver) {
+        let isPreview = previewFactory != nil
         routeObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification,
             object: nil,
@@ -92,8 +142,13 @@ final class WebRTCCall: VoiceCall {
                 .flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
             let previous = info[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
             let outputs = previous?.outputs.map(\.portType) ?? []
-            if AudioRoute.headsetLost(reason: reason, previousOutputs: outputs) { observer?.report(.headsetLost) }
+            if AudioRoute.headsetLost(reason: reason, previousOutputs: outputs) {
+                observer?.report(.headsetLost)
+            } else if isPreview {
+                observer?.report(.routeChanged)
+            }
         }
+        guard previewFactory == nil else { return }
         // On iOS the system mutes the input itself on a stem press, then posts this. Best
         // effort: whether it reaches this app is unverified (T8 of the prototype).
         muteObserver = NotificationCenter.default.addObserver(
@@ -114,12 +169,16 @@ final class WebRTCCall: VoiceCall {
 
     /// Closes the connection and the microphone, and deactivates the audio session.
     private func release() {
+        meter?.invalidate()
+        meter = nil
+        pendingSample = nil
+        audioMeter = AudioMeter()
         for token in [routeObserver, muteObserver].compactMap({ $0 }) {
             NotificationCenter.default.removeObserver(token)
         }
         routeObserver = nil
         muteObserver = nil
-        try? AVAudioApplication.shared.setInputMuted(false)
+        if microphone != nil { try? AVAudioApplication.shared.setInputMuted(false) }
         microphone = nil
         dataChannel?.delegate = nil
         dataChannel?.close()
@@ -131,11 +190,31 @@ final class WebRTCCall: VoiceCall {
         routeChangeObserver = nil
         guard audioActive else { return }
         audioActive = false
+        if previewFactory != nil {
+            try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
+            previewFactory = nil
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            return
+        }
         let audio = RTCAudioSession.sharedInstance()
         audio.isAudioEnabled = false
         audio.lockForConfiguration()
         try? audio.setActive(false)
         audio.unlockForConfiguration()
+    }
+
+    private func activatePreview(observer: CallObserver) throws {
+        let session = AVAudioSession.sharedInstance()
+        // iOS requires playAndRecord for a speaker override. PreviewAudioDevice
+        // opens only the output node and generates silent frames for WebRTC.
+        try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP])
+        try session.setActive(true)
+        audioActive = true
+        let device = PreviewAudioDevice { [weak observer] in observer?.report(.lost) }
+        previewFactory = RTCPeerConnectionFactory(encoderFactory: nil, decoderFactory: nil, audioDevice: device)
+        routeChangeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: nil
+        ) { [weak observer] _ in observer?.report(.lost) }
     }
 
     /// `.playAndRecord` / `.voiceChat` / `.allowBluetoothHFP`, with WebRTC in manual audio:
@@ -175,15 +254,23 @@ final class WebRTCCall: VoiceCall {
         config.sdpSemantics = .unifiedPlan
         config.continualGatheringPolicy = .gatherContinually
         let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
-        guard let peer = Self.factory.peerConnection(with: config, constraints: constraints, delegate: observer) else {
+        let factory = previewFactory ?? Self.factory
+        guard let peer = factory.peerConnection(with: config, constraints: constraints, delegate: observer) else {
             throw VoiceCallError.failed
+        }
+        self.peer = peer
+        if previewFactory != nil {
+            // The preview factory has no hardware input. Keep its track separate
+            // from the live microphone and omit the realtime data channel.
+            let silence = factory.audioTrack(with: factory.audioSource(with: constraints), trackId: "silence")
+            guard peer.add(silence, streamIds: ["preview"]) != nil else { throw VoiceCallError.failed }
+            return peer
         }
         let microphone = Self.factory.audioTrack(with: Self.factory.audioSource(with: constraints), trackId: "mic")
         peer.add(microphone, streamIds: ["t3voice"])
         self.microphone = microphone
         let channel = peer.dataChannel(forLabel: "oai-events", configuration: RTCDataChannelConfiguration())
         channel?.delegate = observer
-        self.peer = peer
         dataChannel = channel
         return peer
     }
@@ -191,15 +278,17 @@ final class WebRTCCall: VoiceCall {
 
 /// WebRTC and the audio session call back on their own threads: this passes the events that
 /// matter to the main actor, in the order they came, and only the first one that ends the
-/// call (the data channel closes right after `session.closed`). It reads only the type of
-/// each data channel message, never its content.
+/// call (the data channel closes right after `session.closed`).
 private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate {
     private let events: AsyncStream<VoiceCallEvent>.Continuation
     private let lock = NSLock()
     private var ended = false
 
-    init(onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) {
+    private let isPreviewCall: Bool
+
+    init(isPreviewCall: Bool, onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) {
         let (stream, events) = AsyncStream.makeStream(of: VoiceCallEvent.self)
+        self.isPreviewCall = isPreviewCall
         self.events = events
         super.init()
         Task { @MainActor in
@@ -220,7 +309,8 @@ private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataCh
     }
 
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCPeerConnectionState) {
-        if newState == .failed { report(.lost) }
+        if isPreviewCall && newState == .connected { report(.previewConnected) }
+        if newState == .failed || (isPreviewCall && newState == .disconnected) { report(.lost) }
     }
 
     func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {
@@ -228,14 +318,7 @@ private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataCh
     }
 
     func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
-        guard let message = try? JSONSerialization.jsonObject(with: buffer.data) as? [String: Any],
-              let type = message["type"] as? String
-        else { return }
-        switch type {
-        case "session.started": report(.sessionStarted)
-        case "session.closed": report(.sessionClosed)
-        default: break
-        }
+        if let event = VoiceCallEvent.decode(buffer.data) { report(event) }
     }
 
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) {}

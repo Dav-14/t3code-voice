@@ -89,6 +89,19 @@ describe("the Codex it runs on", () => {
 });
 
 describe("opening a Codex voice session", () => {
+  test("the session can override the thread model and effort without changing the voice", async () => {
+    const { rpc, engine } = setup();
+    await engine.openSession(
+      { ...REQUEST, codexModel: "custom", codexReasoningEffort: "high" },
+      () => {},
+    );
+    const [thread] = rpc.sent("thread/start");
+    assert.equal(thread.model, "custom");
+    assert.equal(thread.config.model_reasoning_effort, "high");
+    assert.equal(rpc.sent("thread/realtime/start")[0].prompt, REQUEST.instructions);
+    assert.equal(engine.model, "gpt-live-1-codex");
+  });
+
   test("starts a Codex thread with no shell and the tools as dynamic tools", async () => {
     const { rpc, open } = setup();
     await open();
@@ -262,9 +275,14 @@ describe("during a Codex voice session", () => {
       role: "assistant",
       delta: "Ok",
     });
+    rpc.notifyClient("thread/realtime/transcript/delta", {
+      threadId: THREAD,
+      role: "developer",
+      delta: "Never store this.",
+    });
     assert.deepEqual(events, [
       { type: "speech", speaker: "user", text: "oui" },
-      { type: "speech", speaker: "assistant" },
+      { type: "speech", speaker: "assistant", text: "Ok" },
     ]);
   });
 
@@ -307,4 +325,172 @@ describe("ending a Codex voice session", () => {
     rpc.exit();
     assert.deepEqual(events, [{ type: "closed", reason: "failed" }]);
   });
+});
+
+describe("Codex reasoning choices", () => {
+  test("concurrent settings reads share a pinned app-server and return only selectable pairs across pages", async () => {
+    const { rpc, engine } = setup();
+    rpc.modelPages = [
+      {
+        data: [
+          {
+            model: "one",
+            supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }],
+          },
+          {
+            model: "hidden",
+            hidden: true,
+            supportedReasoningEfforts: [{ reasoningEffort: "high" }],
+          },
+          { model: "none", supportedReasoningEfforts: [] },
+          { model: "broken", supportedReasoningEfforts: [null, { reasoningEffort: 2 }] },
+        ],
+        nextCursor: "second",
+      },
+      {
+        data: [{ model: "two", supportedReasoningEfforts: [{ reasoningEffort: "medium" }] }],
+        nextCursor: null,
+      },
+    ];
+    const [first, second] = await Promise.all([engine.listModels(), engine.listModels()]);
+    assert.deepEqual(first, [
+      { model: "one", efforts: ["low", "high"] },
+      { model: "two", efforts: ["medium"] },
+    ]);
+    assert.deepEqual(second, first);
+    assert.deepEqual(rpc.sent("model/list"), [
+      { cursor: null, includeHidden: false },
+      { cursor: "second", includeHidden: false },
+    ]);
+    assert.equal(rpc.sent("initialize").length, 1);
+    assert.equal(rpc.closed, true);
+  });
+
+  test("a stuck catalogue is closed and the next request can retry", async () => {
+    const first = new FakeCodexRpc();
+    const next = new FakeCodexRpc();
+    const { engine, clock } = setup({ startAppServer: () => (first.closed ? next : first) });
+    first.modelPages = [new Promise(() => {})];
+    next.modelPages = [{ data: [], nextCursor: null }];
+    const pending = engine.listModels();
+    await settle();
+    clock.advance(10_000);
+    await assert.rejects(pending, /model list in time/);
+    assert.equal(first.closed, true);
+    assert.deepEqual(await engine.listModels(), []);
+    assert.equal(next.closed, true);
+  });
+
+  test("a repeated cursor stops pagination and closes the app-server", async () => {
+    const { rpc, engine } = setup();
+    rpc.modelPages = [
+      { data: [], nextCursor: "again" },
+      { data: [], nextCursor: "again" },
+    ];
+    await assert.rejects(engine.listModels(), /cursor/);
+    assert.equal(rpc.closed, true);
+  });
+
+  test("an untested Codex cannot supply model choices", async () => {
+    const { rpc, engine } = setup();
+    rpc.version = "0.166.0";
+    await assert.rejects(engine.listModels(), /not a tested version/);
+    assert.equal(rpc.closed, true);
+    assert.deepEqual(rpc.sent("model/list"), []);
+  });
+});
+
+describe("Realtime V3 voices", () => {
+  test("lists only V3 voices and shares simultaneous requests", async () => {
+    const { rpc, engine } = setup();
+    rpc.voices = { voices: { v2: ["ash"], v3: ["cedar", null, "", 3, "cedar", "coral"] } };
+    const results = await Promise.all([engine.listVoices(), engine.listVoices()]);
+    assert.deepEqual(results, [
+      ["cedar", "coral"],
+      ["cedar", "coral"],
+    ]);
+    assert.deepEqual(rpc.sent("thread/realtime/listVoices"), [{}]);
+    assert.equal(rpc.closed, true);
+  });
+
+  test("does not offer V2 voices when the V3 list is absent", async () => {
+    const { rpc, engine } = setup();
+    rpc.voices = { voices: { v2: ["ash"], defaultV2: "ash" } };
+    assert.deepEqual(await engine.listVoices(), []);
+  });
+
+  test("the voice goes on the realtime request, not the reasoning thread", async () => {
+    const { rpc, engine } = setup();
+    await engine.openSession({ ...REQUEST, codexVoice: "cedar" }, () => {});
+    assert.equal(rpc.sent("thread/realtime/start")[0].voice, "cedar");
+    assert.equal("voice" in rpc.sent("thread/start")[0], false);
+  });
+
+  test("empty voice lets the realtime service choose", async () => {
+    const { rpc, engine } = setup();
+    await engine.openSession({ ...REQUEST, codexVoice: "" }, () => {});
+    assert.equal("voice" in rpc.sent("thread/realtime/start")[0], false);
+  });
+});
+
+test("preview never answers a turn or a tool call and only speaks upon request", async () => {
+  const { rpc, engine, events } = setup();
+  const session = await engine.openSession(
+    { ...REQUEST, preview: true, codexVoice: "rose", tools: [] },
+    (event) => events.push(event),
+  );
+  assert.deepEqual(rpc.sent("thread/start")[0].dynamicTools, []);
+  const [start] = rpc.sent("thread/realtime/start");
+  assert.equal(start.includeStartupContext, false);
+  assert.equal(start.voice, "rose");
+  const tool = rpc.ask("item/tool/call", { threadId: THREAD, tool: "start_task", callId: "id" });
+  assert.equal(tool.reply?.success, false);
+  rpc.notifyClient("thread/realtime/transcript/delta", {
+    threadId: THREAD,
+    role: "assistant",
+    delta: "example",
+  });
+  rpc.notifyClient("item/completed", {
+    threadId: THREAD,
+    turnId: "turn",
+    item: { type: "agentMessage", text: "ignored" },
+  });
+  rpc.notifyClient("turn/completed", { threadId: THREAD, turn: { id: "turn" } });
+  assert.deepEqual(events, []);
+  assert.deepEqual(rpc.sent("thread/realtime/appendSpeech"), []);
+  await session.speak("sample");
+  assert.deepEqual(rpc.sent("thread/realtime/appendSpeech"), [
+    { threadId: THREAD, text: "sample" },
+  ]);
+  await session.close();
+  assert.equal(rpc.closed, true);
+});
+
+test("preview reports a stalled appendSpeech instead of acknowledging playback", async () => {
+  const { rpc, clock, engine } = setup();
+  rpc.answersSpeech = false;
+  const session = await engine.openSession({ ...REQUEST, preview: true, tools: [] }, () => {});
+  const result = Promise.resolve(session.speak("sample"));
+  clock.advance(10_000);
+  await assert.rejects(result, /preview phrase/);
+  await session.close();
+  assert.equal(rpc.closed, true);
+});
+
+test("uses the chosen skills only for regular Codex calls, never voice previews", async () => {
+  const received: (string | undefined)[] = [];
+  const { engine } = setup({
+    startAppServer: (path?: string) => {
+      received.push(path);
+      return new FakeCodexRpc();
+    },
+  });
+  for (const preview of [true, false]) {
+    const session = await engine.openSession(
+      { ...REQUEST, preview, skillsDirectory: "/approved/skills" },
+      () => {},
+    );
+    await session.close();
+  }
+  assert.deepEqual(received, [undefined, "/approved/skills"]);
 });

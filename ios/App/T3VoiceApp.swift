@@ -23,7 +23,10 @@ struct T3VoiceApp: App {
         store: Services.store,
         transport: Services.transport,
         modelName: UIDevice.current.model,
-        endSession: { await Services.session.end() }
+        endSession: {
+            await Services.session.end()
+            Services.session.clearTranscript()
+        }
     )
     @ObservedObject private var session = Services.session
 

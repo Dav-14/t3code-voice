@@ -4,8 +4,10 @@
 
 import type {
   ActivityItem,
+  OpenPreviewResult,
   OpenSessionRequest,
   OpenSessionResult,
+  PreviewPlayback,
   SessionEvent,
   VoiceSessions,
 } from "../ports/apiServer.ts";
@@ -18,14 +20,17 @@ import { allActivity, finishedSince24Hours } from "./activity.ts";
 import type { AnnouncementQueue } from "./announcementQueue.ts";
 import { awarenessOf } from "./awareness.ts";
 import { Confirmations } from "./confirmations.ts";
+import type { DeviceRepositories } from "./deviceRepositories.ts";
 import { planQuotaRefusal } from "./engineChoice.ts";
 import { errorKind, randomSecret, scrubSecrets } from "./secrets.ts";
 import type { ShellState } from "./shellState.ts";
+import { TranscriptOutbox } from "./transcriptOutbox.ts";
 import { VOICE_TOOLS, voiceInstructions } from "./voiceConversation.ts";
 import type { ToolOutcome, Undo, VoiceTasks } from "./voiceTasks.ts";
 
 /** A voice engine that draws from a plan's quota instead of the API key (#56). */
 export interface PlanVoice {
+  listVoices(): Promise<string[]>;
   engine: VoiceEngine;
   quota: PlanQuota;
   /** Below this share of the quota left (0 to 100), sessions open on the API engine. */
@@ -33,6 +38,7 @@ export interface PlanVoice {
 }
 
 export interface VoiceSessionManagerOptions {
+  repositories?: DeviceRepositories;
   /**
    * The engine billed to the OpenAI API key. Null when no key is set up: sessions then
    * open on the plan engine only, and answer "unavailable" when it cannot be used.
@@ -61,7 +67,18 @@ export interface VoiceSessionManagerOptions {
   log(line: string): void;
 }
 
+interface Preview {
+  id: string;
+  session: VoiceSession;
+  cancel: () => void;
+  playback?: Promise<PreviewPlayback>;
+}
+
 interface ActiveSession {
+  exportTarget?: OpenSessionRequest["exportTarget"];
+  transcript: string;
+  separateReply: boolean;
+  truncated: boolean;
   id: string;
   deviceId: string;
   engine: VoiceEngine;
@@ -105,6 +122,9 @@ const GOODBYE_MS = 5_000;
 const CANCEL_WINDOW_MS = 60_000;
 
 const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const RETENTION_MS = 30 * 24 * HOUR_MS;
+const MAX_TRANSCRIPT_LENGTH = 32_768;
 
 /** How often open sessions are checked for a silence and for the budget. */
 const LIMIT_CHECK_MS = 5_000;
@@ -128,6 +148,7 @@ const BUDGET_STOP = "Le budget voix du jour est atteint : je coupe la conversati
 export class VoiceSessionManager implements VoiceSessions {
   private readonly options: VoiceSessionManagerOptions;
   /** The open session of each device, by device id. */
+  private readonly previews = new Map<string, Preview>();
   private readonly byDevice = new Map<string, ActiveSession>();
   /** Per device, the open or close in progress: they run one at a time. */
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -138,8 +159,151 @@ export class VoiceSessionManager implements VoiceSessions {
   /** Whether a followed task ran when T3 was last reachable: kept while T3 is away. */
   private taskRanWhenLastSeen = false;
 
+  private readonly outbox?: TranscriptOutbox;
+  private cancelPurge?: () => void;
+
   constructor(options: VoiceSessionManagerOptions) {
     this.options = options;
+    this.schedulePurge();
+    if (options.repositories && !options.repositories.managedByServer) {
+      this.outbox = new TranscriptOutbox({
+        registry: options.registry,
+        repositories: options.repositories,
+        clock: options.clock,
+        log: options.log,
+        isRevoked: options.isRevoked,
+        read: (deviceId, id) => this.transcript(deviceId, id),
+      });
+      this.outbox.wake();
+    }
+  }
+
+  private purgeExpired() {
+    this.options.registry.purgeTranscripts(
+      new Date(this.options.clock.now() - RETENTION_MS).toISOString(),
+    );
+  }
+
+  private schedulePurge() {
+    try {
+      this.purgeExpired();
+    } catch {
+      this.options.log("t3-voice: could not purge expired transcripts.");
+    }
+    this.cancelPurge = this.options.clock.schedule(HOUR_MS, () => this.schedulePurge());
+  }
+
+  async canPublish(deviceId: string, id: string) {
+    return !(await this.revoked(deviceId)) && this.transcript(deviceId, id) !== null;
+  }
+
+  markExported(deviceId: string, id: string) {
+    if (this.exportTarget(deviceId, id)) this.options.registry.finishExport(id, null);
+  }
+
+  exportTarget(deviceId: string, id: string) {
+    return this.options.registry.exportTarget(deviceId, id);
+  }
+
+  transcripts(deviceId: string) {
+    this.purgeExpired();
+    return this.options.registry.transcripts(deviceId);
+  }
+
+  transcript(deviceId: string, id: string) {
+    this.purgeExpired();
+    return this.options.registry.transcript(deviceId, id);
+  }
+
+  deleteTranscript(deviceId: string, id: string) {
+    this.purgeExpired();
+    return this.options.registry.deleteTranscript(deviceId, id);
+  }
+
+  openPreview(deviceId: string, sdpOffer: string, voice: string): Promise<OpenPreviewResult> {
+    return this.inTurn<OpenPreviewResult>(deviceId, async () => {
+      const plan = this.options.plan;
+      if (this.stopping || !plan || plan.engine.billing !== "plan_quota")
+        return { status: "unavailable" };
+      if (this.byDevice.has(deviceId) || this.previews.has(deviceId)) return { status: "busy" };
+      try {
+        if (voice) {
+          const voices = await plan.listVoices();
+          if (!voices.length) return { status: "unavailable" };
+          if (!voices.includes(voice)) return { status: "invalid_voice" };
+        }
+        if (
+          !(await this.planAllows(deviceId, plan)) ||
+          this.stopping ||
+          (await this.revoked(deviceId))
+        )
+          return { status: "unavailable" };
+        const id = randomSecret(16);
+        let ended = false;
+        const session = await plan.engine.openSession(
+          {
+            preview: true,
+            sdpOffer,
+            codexVoice: voice,
+            tools: [],
+            instructions:
+              "Lis à voix haute uniquement la phrase envoyée par le serveur, en français, sans rien ajouter. Ne lance aucune action.",
+          },
+          (event) => {
+            if (event.type !== "closed") return;
+            ended = true;
+            const current = this.previews.get(deviceId);
+            if (current?.id === id) {
+              current.cancel();
+              this.previews.delete(deviceId);
+            }
+          },
+        );
+        if (this.stopping || ended) {
+          await session.close();
+          return { status: "unavailable" };
+        }
+        const cancel = this.options.clock.schedule(15_000, () => {
+          void this.closePreview(deviceId, id).catch(() => {});
+        });
+        this.previews.set(deviceId, { id, session, cancel });
+        return { status: "opened", sessionId: id, sdpAnswer: session.sdpAnswer };
+      } catch {
+        this.options.log("t3-voice: cannot open a Codex voice preview.");
+        return { status: "unavailable" };
+      }
+    });
+  }
+
+  async playPreview(deviceId: string, id: string): Promise<PreviewPlayback> {
+    const preview = this.previews.get(deviceId);
+    if (this.stopping || preview?.id !== id) return "missing";
+    // Replay the acknowledgement, never the audio. A slow RPC must not block a close.
+    preview.playback ??= this.playSample(deviceId, preview);
+    return preview.playback;
+  }
+
+  private async playSample(deviceId: string, preview: Preview): Promise<PreviewPlayback> {
+    try {
+      await preview.session.speak("Bonjour, voici ma voix. Tu veux qu’on commence ?");
+      return this.previews.get(deviceId) === preview ? "played" : "missing";
+    } catch {
+      await this.closePreview(deviceId, preview.id).catch(() => {});
+      return "failed";
+    }
+  }
+
+  closePreview(deviceId: string, id: string): Promise<boolean> {
+    return this.inTurn(deviceId, () => this.endPreview(deviceId, id));
+  }
+
+  private async endPreview(deviceId: string, id: string) {
+    const preview = this.previews.get(deviceId);
+    if (preview?.id !== id) return false;
+    this.previews.delete(deviceId);
+    preview.cancel();
+    await preview.session.close();
+    return true;
   }
 
   open(deviceId: string, request: OpenSessionRequest): Promise<OpenSessionResult> {
@@ -166,16 +330,23 @@ export class VoiceSessionManager implements VoiceSessions {
   /** Ends every session, those still opening included: `serve` calls it before it stops. */
   async closeAll(): Promise<void> {
     this.stopping = true;
+    this.cancelPurge?.();
     this.cancelRevocationCheck?.();
     this.cancelRevocationCheck = null;
     this.cancelLimitCheck?.();
     this.cancelLimitCheck = null;
     await Promise.all([...this.queues.values()]);
     await Promise.all(
+      Array.from(this.previews, ([deviceId, preview]) =>
+        this.closePreview(deviceId, preview.id).catch(() => {}),
+      ),
+    );
+    await Promise.all(
       [...this.byDevice.values()].map((session) =>
         this.close(session.deviceId, session.id).catch(() => {}),
       ),
     );
+    await this.outbox?.stop();
   }
 
   private async openNow(deviceId: string, request: OpenSessionRequest): Promise<OpenSessionResult> {
@@ -185,6 +356,8 @@ export class VoiceSessionManager implements VoiceSessions {
     }
     // One session per device: a new start (after an app crash, say) replaces the old one,
     // which would otherwise keep costing until it ends on its own.
+    const preview = this.previews.get(deviceId);
+    if (preview) await this.endPreview(deviceId, preview.id);
     const previous = this.byDevice.get(deviceId);
     if (previous !== undefined) await this.end(previous);
 
@@ -194,7 +367,12 @@ export class VoiceSessionManager implements VoiceSessions {
         : serverTimeZone();
     const voiceRequest = {
       sdpOffer: request.sdpOffer,
-      instructions: voiceInstructions(this.projectNames()),
+      instructions: voiceInstructions(this.projectNames(), request.settings),
+      ...(request.settings && {
+        codexModel: request.settings.codexModel,
+        codexReasoningEffort: request.settings.codexReasoningEffort,
+        codexVoice: request.settings.codexVoice,
+      }),
       tools: VOICE_TOOLS,
     };
     // Events can only arrive once an engine answered, so `session` is set by then.
@@ -209,7 +387,14 @@ export class VoiceSessionManager implements VoiceSessions {
       try {
         chosen = {
           engine: plan.engine,
-          engineSession: await plan.engine.openSession(voiceRequest, onEvent),
+          engineSession: await plan.engine.openSession(
+            {
+              ...voiceRequest,
+              skillsDirectory: request.skillsDirectory,
+              ...(request.archiveVoice && { archiveVoice: true }),
+            },
+            onEvent,
+          ),
         };
       } catch (error) {
         this.options.log(
@@ -241,6 +426,10 @@ export class VoiceSessionManager implements VoiceSessions {
     const id = randomSecret(16);
     const openedAt = this.options.clock.now();
     const opened: ActiveSession = {
+      exportTarget: engineSession.archivesConversation ? undefined : request.exportTarget,
+      transcript: "",
+      separateReply: false,
+      truncated: false,
       id,
       deviceId,
       engine,
@@ -284,7 +473,29 @@ export class VoiceSessionManager implements VoiceSessions {
     session.cancelEnd?.();
     this.options.announcements.closeSession(session.id);
     session.confirmations.close();
-    if (this.byDevice.get(session.deviceId) === session) this.byDevice.delete(session.deviceId);
+    // Explicit close and the engine's close notification can both reach this point.
+    if (this.byDevice.get(session.deviceId) !== session) return;
+    this.byDevice.delete(session.deviceId);
+    const text = scrubSecrets(session.transcript.trim());
+    session.transcript = "";
+    if (!text || this.options.clock.now() - session.openedAt >= RETENTION_MS) return;
+    try {
+      this.options.registry.saveTranscript(
+        session.deviceId,
+        {
+          id: session.id,
+          startedAt: new Date(session.openedAt).toISOString(),
+          // Redaction can lengthen the text.
+          text: text.slice(0, MAX_TRANSCRIPT_LENGTH).replace(/[\uD800-\uDBFF]$/, ""),
+          truncated: session.truncated || text.length > MAX_TRANSCRIPT_LENGTH,
+        },
+        session.exportTarget,
+      );
+      if (session.exportTarget) this.outbox?.wake();
+    } catch {
+      // A history write must never keep the engine running or skip the usage record.
+      this.options.log("t3-voice: could not save the assistant transcript.");
+    }
   }
 
   /** Whether the plan's quota lets this session open on the plan engine. */
@@ -492,10 +703,18 @@ export class VoiceSessionManager implements VoiceSessions {
       // The assistant speaking alone, its own warnings included, does not show the user is
       // there. A muted phone sends no audio, so a user transcript means the user speaks.
       if (event.speaker === "user") {
+        session.separateReply = session.transcript.length > 0;
         session.confirmations.heard(event.text);
         this.markActivity(session);
       } else {
         session.confirmations.assistantSpoke();
+        if (event.text && !session.truncated) {
+          const room = MAX_TRANSCRIPT_LENGTH - session.transcript.length;
+          const part = session.separateReply ? `\n\n${event.text}` : event.text;
+          session.separateReply = false;
+          session.transcript += part.slice(0, room);
+          if (part.length > room) session.truncated = true;
+        }
       }
       this.options.announcements.heardSpeech(session.id);
       return;
@@ -538,6 +757,8 @@ export class VoiceSessionManager implements VoiceSessions {
     const shell = this.options.shell();
     const { tasks } = this.options;
     switch (name) {
+      case "list_skills":
+        return tasks.listSkills(args);
       case "start_task":
         return this.act(session, name, args, () => tasks.startTask(args));
       case "interrupt_task":

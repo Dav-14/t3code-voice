@@ -4,6 +4,7 @@
 // Today the companion issues its own opaque tokens; a future cloud could issue signed ones
 // behind the same port.
 
+import type { VoiceSettings } from "./apiServer.ts";
 /** A paired device, as known once its token was checked. */
 export interface Device {
   id: string;
@@ -31,6 +32,8 @@ export interface DeviceAuth {
 
 /** A device as the companion stores it. Only hashes of its tokens are kept. */
 export interface PairedDevice {
+  repositories?: { skills: string; brain: string };
+  voiceSettings?: VoiceSettings;
   id: string;
   name: string;
   /** SHA-256 of the device token, in hex. The token itself is never stored. */
