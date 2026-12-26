@@ -336,9 +336,18 @@ session stays on it until it ends:
   spoken when its turn completes. A tool action takes 4 to 8 s with the default model.
 - **GPT-Live** (`gpt-live-1`), with the OpenAI key in `openai.env`, at $0.05 per minute.
 
+Shared Voice checks Codex on startup using the same quota RPC as a call.
+For an inactive session, authenticated status checks return HTTP 503
+(`restarting`) until T3 has a snapshot and Codex answers. The phone can
+keep the old audio while waiting. A failed check is retried on demand
+after four seconds. The first call may reuse a result under ten seconds
+old. The normal quota policy still applies. Active calls skip the probe.
+This check never restarts the shared pod or opens a voice thread.
+
 When a session opens, the companion reads the plan's quota (`account/rateLimits/read`, on a
-short-lived `codex app-server`). If initialization times out after 10 seconds, Voice
-closes that process and tries once with a fresh process. This retry happens before
+short-lived `codex app-server`). Voice allows 30 seconds for the initial startup.
+If initialization times out, Voice closes that process and allows one fresh
+process up to 10 seconds to initialize. This retry happens before
 the quota request and before opening a voice thread. It uses the lowest percentage left across the
 windows Codex reports. Some accounts report only a weekly window:
 

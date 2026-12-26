@@ -374,7 +374,11 @@ export class VoiceSessionManager implements VoiceSessions {
 
   sessionState(deviceId: string, sessionId: string): "active" | "inactive" | "restarting" {
     if (this.stopping) return "restarting";
-    return this.byDevice.get(deviceId)?.id === sessionId ? "active" : "inactive";
+    if (this.byDevice.get(deviceId)?.id === sessionId) return "active";
+    const quota = this.options.plan?.quota;
+    if (quota?.readyForRecovery && (!this.options.shell() || !quota.readyForRecovery()))
+      return "restarting";
+    return "inactive";
   }
 
   handleEvent(deviceId: string, sessionId: string, event: SessionEvent): boolean {

@@ -51,12 +51,13 @@ export const ANSWER_TIMEOUT_MS = 10_000;
 export async function startPinnedCodex(
   options: CodexAppServerOptions,
   skillsDirectory?: string,
+  initializeTimeoutMs = ANSWER_TIMEOUT_MS,
 ): Promise<CodexRpc> {
   const rpc = options.startAppServer(skillsDirectory);
   try {
     const initialized = await withTimeout(
       options.clock,
-      ANSWER_TIMEOUT_MS,
+      initializeTimeoutMs,
       rpc.request("initialize", {
         clientInfo: { name: "t3-voice", title: null, version: "0.1.0" },
         capabilities: { experimentalApi: true, requestAttestation: false },

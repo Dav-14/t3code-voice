@@ -2,7 +2,10 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { CodexPlanQuota } from "../../../../src/adapters/codex-live/codexPlanQuota.ts";
+import {
+  CodexPlanQuota,
+  SharedQuotaProbe,
+} from "../../../../src/adapters/codex-live/codexPlanQuota.ts";
 import { CodexRpcError } from "../../../../src/adapters/codex-live/codexRpc.ts";
 import { PlanQuotaError } from "../../../../src/ports/planQuota.ts";
 import { FakeClock, settle } from "../../fakePorts.ts";
@@ -35,7 +38,7 @@ describe("reading the plan's quota from Codex", () => {
         acceptedVersions: ["0.163.0"],
       });
       const reading = quota.read();
-      clock.advance(9999);
+      clock.advance(29_999);
       await settle();
       assert.equal(attempts.length, 1);
       clock.advance(1);
@@ -47,7 +50,7 @@ describe("reading the plan's quota from Codex", () => {
         assert.equal((await reading).lowestRemainingPercent, 62);
         assert.equal(attempts[1]?.sent("account/rateLimits/read").length, 1);
       } else {
-        clock.advance(10000);
+        clock.advance(10_000);
         await assert.rejects(reading, PlanQuotaError);
       }
       assert.equal(attempts.length, 2);
@@ -155,5 +158,56 @@ describe("reading the plan's quota from Codex", () => {
     rpc.limits = new Error("the codex app-server exited");
     await assert.rejects(quota.read(), PlanQuotaError);
     assert.equal(rpc.closed, true);
+  });
+});
+
+describe("shared Codex readiness", () => {
+  function probe() {
+    const clock = new FakeClock();
+    let reads = 0;
+    const quota = new SharedQuotaProbe(
+      {
+        async read() {
+          reads++;
+          if (reads === 1) throw new Error("not ready");
+          return { lowestRemainingPercent: 0, limitReached: true };
+        },
+      },
+      () => clock.now(),
+      () => {},
+    );
+    return { quota, clock, reads: () => reads };
+  }
+
+  test("coalesces probes, backs off after failure and never treats readiness as quota approval", async () => {
+    const { quota, clock, reads } = probe();
+    assert.equal(quota.readyForRecovery(), false);
+    await settle();
+    clock.advance(3999);
+    assert.equal(quota.readyForRecovery(), false);
+    assert.equal(reads(), 1);
+    clock.advance(1);
+    assert.equal(quota.readyForRecovery(), false);
+    assert.equal(quota.readyForRecovery(), false);
+    await settle();
+    assert.equal(quota.readyForRecovery(), true);
+    assert.equal((await quota.read()).limitReached, true);
+    assert.equal(reads(), 2);
+    await quota.read();
+    assert.equal(reads(), 3);
+  });
+
+  test("refreshes stale results and shares an in-flight check with an opening call", async () => {
+    const { quota, clock, reads } = probe();
+    await settle();
+    clock.advance(4000);
+    quota.readyForRecovery();
+    await settle();
+    clock.advance(10000);
+    assert.equal(quota.readyForRecovery(), false);
+    await quota.read();
+    assert.equal(reads(), 3);
+    await quota.read();
+    assert.equal(reads(), 4);
   });
 });

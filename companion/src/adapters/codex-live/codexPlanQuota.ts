@@ -13,6 +13,63 @@ import {
   withTimeout,
 } from "./codexRpc.ts";
 
+// Allow cold startup after a rollout, but keep the retry short so the phone
+// still has time to negotiate audio within its 60-second recovery deadline.
+const COLD_START_MS = 30_000;
+
+/** Probe the real quota RPC at startup and share its result with the first
+ * call. Only a recovery heartbeat retries a failed probe, never a timer. */
+export class SharedQuotaProbe implements PlanQuota {
+  private readonly quota: PlanQuota;
+  private readonly now: () => number;
+  private readonly log: (line: string) => void;
+  private pending?: Promise<PlanQuotaReading>;
+  private snapshot?: { at: number; reading: PlanQuotaReading };
+  private retryAt = 0;
+
+  constructor(quota: PlanQuota, now: () => number, log: (line: string) => void) {
+    this.quota = quota;
+    this.now = now;
+    this.log = log;
+    this.probe();
+  }
+
+  private probe() {
+    if (this.pending || this.now() < this.retryAt) return;
+    this.pending = this.quota.read();
+    this.pending.then(
+      (reading) => {
+        this.pending = undefined;
+        this.snapshot = { at: this.now(), reading };
+        this.log("t3-voice: Codex quota probe answered.");
+      },
+      () => {
+        this.pending = undefined;
+        this.retryAt = this.now() + 4000;
+        this.log("t3-voice: Codex quota probe unavailable.");
+      },
+    );
+  }
+
+  readyForRecovery() {
+    if (this.snapshot && this.now() - this.snapshot.at < 10000) return true;
+    this.probe();
+    return false;
+  }
+
+  async read() {
+    const snapshot = this.snapshot;
+    if (snapshot && this.now() - snapshot.at < 10000) {
+      this.snapshot = undefined;
+      return snapshot.reading;
+    }
+    if (!this.pending) return this.quota.read();
+    const reading = await this.pending;
+    if (this.snapshot?.reading === reading) this.snapshot = undefined;
+    return reading;
+  }
+}
+
 export class CodexPlanQuota implements PlanQuota {
   private readonly options: CodexAppServerOptions;
 
@@ -24,7 +81,7 @@ export class CodexPlanQuota implements PlanQuota {
     let rpc: CodexRpc | null = null;
     try {
       try {
-        rpc = await startPinnedCodex(this.options);
+        rpc = await startPinnedCodex(this.options, undefined, COLD_START_MS);
       } catch (error) {
         // Cold starts can stall during a rollout. The first process is already
         // closed and no quota request or voice turn has been sent yet.
