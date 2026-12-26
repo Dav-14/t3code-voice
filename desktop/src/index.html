@@ -11,15 +11,16 @@
 <body>
   <main>
     <header>
-      <h1>T3 Voice</h1>
-      <button id="forget" class="quiet" type="button" hidden>Oublier le jumelage</button>
+      <h1><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>T3 Voice</h1>
+      <p class="server" id="server" hidden></p>
     </header>
 
-    <section id="pairing" hidden aria-labelledby="pair-title">
+    <section id="pairing" class="panel setup" hidden aria-labelledby="pair-title">
       <h2 id="pair-title">Jumeler ce poste</h2>
-      <p>Sur le serveur vocal, lance <code>t3-voice pair</code>. Colle une capture du QR code ou sélectionne son image.</p>
+      <p>Sur le serveur vocal, lance <code>t3-voice pair</code>, puis colle une capture du QR code dans cette fenêtre.</p>
       <label class="file">
-        Image du QR code
+        <span class="qr-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span>Choisir l’image du QR code</span>
         <input id="qr-file" type="file" accept="image/png,image/jpeg,image/webp">
       </label>
       <details>
@@ -34,19 +35,23 @@
       </details>
     </section>
 
-    <section id="conversation" hidden aria-label="Conversation vocale">
-      <p id="server" class="server"></p>
-      <div id="orb" class="orb" aria-hidden="true">
-        <span></span><span></span><span></span><span></span><span></span>
+    <section id="conversation" class="panel conversation" data-state="idle" hidden aria-label="Conversation vocale">
+      <div class="voice-stage">
+        <div class="orb" aria-hidden="true">
+          <div class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
       </div>
-      <p id="call-state" class="call-state"></p>
+      <p id="call-state" class="call-state" role="status" tabindex="-1"></p>
       <div class="call-actions">
         <button id="start" type="button">Parler</button>
         <button id="mute" class="secondary" type="button" hidden>Couper le micro</button>
-        <button id="end" class="secondary" type="button" hidden>Terminer</button>
+        <button id="end" class="end" type="button" hidden>Terminer</button>
       </div>
     </section>
-    <p id="feedback" role="status" aria-live="polite"></p>
+    <footer>
+      <p id="feedback" role="status" aria-live="polite"></p>
+      <button id="forget" class="quiet" type="button" hidden>Oublier le jumelage</button>
+    </footer>
   </main>
 </body>
 </html>

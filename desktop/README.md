@@ -11,6 +11,11 @@ Use T3 Voice from Windows or macOS with an existing [voice companion](../compani
 
 The pairing token is stored using the macOS Keychain or Windows DPAPI. **Oublier le jumelage** removes it from this computer. To revoke the device on the server, run `t3-voice devices` and then `t3-voice devices revoke <id>`. The desktop client supports pairing and live calls. Voice preferences, history, notifications and iPhone shortcuts are currently available in the iPhone app.
 
+The desktop app follows the system’s light or dark appearance. It supports companion
+addresses with a reverse-proxy path when the proxy strips that prefix before
+forwarding requests to the companion. If your companion is private, connect this
+computer to the network that can reach it before generating a pairing code.
+
 ## Develop and package
 
 From this directory, using Node.js 22.18 or newer:

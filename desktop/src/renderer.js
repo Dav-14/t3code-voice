@@ -12,15 +12,15 @@ const feedback = document.querySelector("#feedback");
 const start = document.querySelector("#start");
 const end = document.querySelector("#end");
 const mute = document.querySelector("#mute");
-const orb = document.querySelector("#orb");
 const callState = document.querySelector("#call-state");
 let busy = false;
 
-function connected(origin) {
-  server.textContent = origin ? new URL(origin).host : "";
-  pairing.hidden = Boolean(origin);
-  conversation.hidden = !origin;
-  forget.hidden = !origin;
+function connected(baseUrl) {
+  server.textContent = baseUrl ? new URL(baseUrl).host : "";
+  server.hidden = !baseUrl;
+  pairing.hidden = Boolean(baseUrl);
+  conversation.hidden = !baseUrl;
+  forget.hidden = !baseUrl;
 }
 
 const states = {
@@ -39,7 +39,8 @@ const call = createCall({
   createPeer: () => new RTCPeerConnection(),
   audio: new Audio(),
   update(state, message = "") {
-    orb.dataset.state = state;
+    const focused = document.activeElement;
+    conversation.dataset.state = state;
     callState.textContent = states[state];
     feedback.textContent = message;
     start.hidden = state !== "idle";
@@ -50,6 +51,18 @@ const call = createCall({
     mute.textContent =
       state === "live" ? "Couper le micro" : "Réactiver le micro";
     forget.disabled = state !== "idle";
+    if (
+      focused === callState ||
+      ([start, end, mute, forget].includes(focused) &&
+        (focused.hidden || focused.disabled))
+    ) {
+      if (state === "idle") start.focus();
+      else if (state === "muting") callState.focus();
+      else if (focused === callState && !mute.hidden && !mute.disabled)
+        mute.focus();
+      else if (!end.hidden) end.focus();
+      else callState.focus();
+    }
   },
 });
 callState.textContent = states.idle;
@@ -150,9 +163,9 @@ forget.addEventListener("click", async () => {
 });
 
 try {
-  const { origin, loadError } = await voice.status();
-  connected(origin);
-  if (loadError && !origin) {
+  const { baseUrl, loadError } = await voice.status();
+  connected(baseUrl);
+  if (loadError && !baseUrl) {
     feedback.textContent =
       "Impossible de relire le jumelage. Déverrouille le stockage du système ou jumelle ce poste à nouveau.";
   }

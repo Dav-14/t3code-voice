@@ -7,6 +7,7 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  nativeTheme,
   net,
   powerMonitor,
   protocol,
@@ -131,7 +132,7 @@ async function start() {
   }
 
   handle("voice:status", () => ({
-    origin: store.current()?.origin ?? null,
+    baseUrl: store.current()?.baseUrl ?? null,
     loadError: store.loadError(),
   }));
   handle("voice:pair", async (link) => {
@@ -220,7 +221,7 @@ async function start() {
       height: 610,
       minWidth: 415,
       minHeight: 470,
-      backgroundColor: "#111820",
+      backgroundColor: nativeTheme.shouldUseDarkColors ? "#131522" : "#f0f1f8",
       webPreferences: {
         preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)),
         sandbox: true,

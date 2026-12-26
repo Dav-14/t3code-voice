@@ -1,19 +1,24 @@
 const SESSION_PATH = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_SDP_BYTES = 60 * 1024;
 
-function originOf(address) {
-  const url = new URL(address);
+function companionBaseUrl(address) {
+  const raw =
+    /^https:\/\/[^/?#@\\\s]+(\/(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]*)?$/i.exec(
+      address,
+    );
+  const prefix = raw?.[1] ?? "";
   if (
-    url.protocol !== "https:" ||
-    url.username ||
-    url.password ||
-    url.pathname !== "/" ||
-    url.search ||
-    url.hash
+    !raw ||
+    raw[0] !== address ||
+    prefix.split("/").some((segment) => segment === "." || segment === "..")
   ) {
-    throw new Error("Expected an HTTPS origin.");
+    throw new Error("Expected an HTTPS companion address.");
   }
-  return url.origin;
+  const url = new URL(address);
+  if (url.pathname !== (prefix || "/") || url.username || url.password) {
+    throw new Error("Expected an HTTPS companion address.");
+  }
+  return url.origin + prefix.replace(/\/$/, "");
 }
 
 export function parsePairingLink(text) {
@@ -43,7 +48,7 @@ export function parsePairingLink(text) {
     ) {
       throw invalid();
     }
-    return { origin: originOf(address), code };
+    return { baseUrl: companionBaseUrl(address), code };
   } catch {
     throw invalid();
   }
@@ -56,18 +61,19 @@ function validToken(token) {
 }
 
 export function storedPairing(value) {
-  if (!validToken(value?.token) || typeof value.origin !== "string") {
+  const address = value?.baseUrl ?? value?.origin;
+  if (!validToken(value?.token) || typeof address !== "string") {
     throw new Error("Invalid stored pairing.");
   }
-  return { origin: originOf(value.origin), token: value.token };
+  return { baseUrl: companionBaseUrl(address), token: value.token };
 }
 
-async function request(fetch, origin, path, { method, token, body }) {
+async function request(fetch, baseUrl, path, { method, token, body }) {
   const headers = { accept: "application/json" };
   if (token) headers.authorization = `Bearer ${token}`;
   if (body) headers["content-type"] = "application/json";
   try {
-    return await fetch(new URL(path, origin), {
+    return await fetch(new URL(path, `${baseUrl}/`), {
       method,
       headers,
       body: body && JSON.stringify(body),
@@ -77,7 +83,7 @@ async function request(fetch, origin, path, { method, token, body }) {
     });
   } catch {
     throw new Error(
-      "Impossible de joindre le serveur vocal. Vérifie sa connexion HTTPS.",
+      "Impossible de joindre le serveur vocal. Vérifie que ce poste peut accéder à son adresse HTTPS, y compris via le VPN requis.",
     );
   }
 }
@@ -129,7 +135,7 @@ export function createCompanion({ fetch, store, name }) {
   async function authenticated(path, method, body) {
     const pairing = store.current();
     if (!pairing) throw new Error("Jumelle d’abord ce poste au serveur vocal.");
-    const response = await request(fetch, pairing.origin, path, {
+    const response = await request(fetch, pairing.baseUrl, path, {
       method,
       token: pairing.token,
       body,
@@ -148,8 +154,8 @@ export function createCompanion({ fetch, store, name }) {
 
   return {
     async pair(link) {
-      const { origin, code } = parsePairingLink(link);
-      const response = await request(fetch, origin, "/pair", {
+      const { baseUrl, code } = parsePairingLink(link);
+      const response = await request(fetch, baseUrl, "pair", {
         method: "POST",
         body: { code, name },
       });
@@ -157,8 +163,8 @@ export function createCompanion({ fetch, store, name }) {
       const { token } = await readJson(response);
       if (!validToken(token))
         throw new Error("Le serveur a envoyé un jeton de jumelage invalide.");
-      await store.save({ origin, token });
-      return origin;
+      await store.save({ baseUrl, token });
+      return baseUrl;
     },
 
     async open(sdp, timeZone) {
@@ -171,7 +177,7 @@ export function createCompanion({ fetch, store, name }) {
       ) {
         throw new Error("Impossible de préparer l’offre audio.");
       }
-      const response = await authenticated("/sessions", "POST", {
+      const response = await authenticated("sessions", "POST", {
         sdp,
         timeZone,
       });
@@ -190,7 +196,7 @@ export function createCompanion({ fetch, store, name }) {
     },
 
     async mute(id, muted) {
-      const response = await authenticated(`/sessions/${id}/events`, "POST", {
+      const response = await authenticated(`sessions/${id}/events`, "POST", {
         type: muted ? "mute" : "unmute",
       });
       if (response.status === 404) return false;
@@ -199,7 +205,7 @@ export function createCompanion({ fetch, store, name }) {
     },
 
     async close(id) {
-      const response = await authenticated(`/sessions/${id}`, "DELETE");
+      const response = await authenticated(`sessions/${id}`, "DELETE");
       if (response.status !== 204 && response.status !== 404)
         throw responseError(response);
     },

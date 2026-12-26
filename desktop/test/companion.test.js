@@ -1,18 +1,38 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createCompanion, parsePairingLink } from "../src/companion.js";
+import {
+  createCompanion,
+  parsePairingLink,
+  storedPairing,
+} from "../src/companion.js";
 
 const origin = "https://voice.example.test";
 function link(address = origin) {
   return `t3voice://pair?${new URLSearchParams({ url: address, code: "one-time" })}`;
 }
 
-test("decodes the existing CLI pairing URI and requires a plain HTTPS origin", () => {
-  assert.deepEqual(parsePairingLink(link()), { origin, code: "one-time" });
+test("decodes the existing CLI pairing URI and accepts HTTPS addresses with a proxy prefix", () => {
+  assert.deepEqual(parsePairingLink(link()), {
+    baseUrl: origin,
+    code: "one-time",
+  });
+  assert.deepEqual(parsePairingLink(link(`${origin}/voice/edge/`)), {
+    baseUrl: `${origin}/voice/edge`,
+    code: "one-time",
+  });
+  assert.deepEqual(storedPairing({ origin, token: "legacy" }), {
+    baseUrl: origin,
+    token: "legacy",
+  });
   for (const address of [
     "http://voice.example.test",
     "https://user@voice.example.test",
-    `${origin}/prefix`,
+    `${origin}/prefix%2fother`,
+    `${origin}/voice/%2e%2e`,
+    `${origin}/voice/../child`,
+    `${origin}/voice\\child`,
+    `${origin}/voice\n`,
+    `${origin}//other`,
     `${origin}?a=1`,
     `${origin}#x`,
     "file:///tmp/config",

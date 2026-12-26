@@ -48,11 +48,17 @@ test("the desktop client pairs and calls the existing companion HTTP adapter", a
 
   let connection;
   const origin = "https://voice.example.test";
+  const prefix = "/voice";
+  const baseUrl = origin + prefix;
   const companion = createCompanion({
     // The deployed HTTPS tunnel is outside the adapter. Forward only to the loopback test server.
     fetch: (url, options) => {
       assert.equal(url.origin, origin);
-      return fetch(new URL(url.pathname, server.url), options);
+      assert.ok(url.pathname.startsWith(`${prefix}/`));
+      return fetch(
+        new URL(url.pathname.slice(prefix.length), server.url),
+        options,
+      );
     },
     store: {
       current: () => connection,
@@ -63,8 +69,8 @@ test("the desktop client pairs and calls the existing companion HTTP adapter", a
     name: "Desktop contract test",
   });
   const call = createSession(companion);
-  const qr = `t3voice://pair?${new URLSearchParams({ url: origin, code })}`;
-  assert.equal(await companion.pair(qr), origin);
+  const qr = `t3voice://pair?${new URLSearchParams({ url: baseUrl, code })}`;
+  assert.equal(await companion.pair(qr), baseUrl);
   await assert.rejects(companion.pair(qr), /déjà été utilisé/);
   assert.equal(await call.open("v=0\r\n", "Europe/Paris"), "v=0\r\n");
   assert.equal(await call.mute(true), true);
