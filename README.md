@@ -73,13 +73,9 @@ does not enable the other. The phone needs no GitHub credentials.
 
 With the [shared socket](companion/README.md#shared-socket), T3 Code opens
 a new Codex conversation for each call. By default T3 asks for approvals.
-For research where prior personal context may help, Voice asks Codex to search
-configured memory and relevant T3 conversations before external sources only
-if personal research is enabled and authorized for the caller. The coordinated
-work-turn instruction requires a compatible provider and shared Full Access
-mode. Availability depends on the provider, its tools and permissions.
-Instructions alone do not enforce access or guarantee search order; current
-facts still need verification.
+Personal research guidance comes from the agent's configured instructions.
+Search availability depends on its provider, tools and permissions. Instructions
+alone do not enforce access or guarantee search order.
 An administrator can enable full access for every paired caller on the server. The same Codex process
 handles voice and tools in that conversation. It uses the voice project's
 skills, hooks and MCP permissions. Other projects can have different tools.

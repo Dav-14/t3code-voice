@@ -114,12 +114,6 @@ for (const fullAccess of [false, true]) {
     assert.equal(prompt.includes("attends un oui explicite"), !fullAccess);
     assert.equal(prompt.includes("sans confirmation vocale supplémentaire"), fullAccess);
     assert.match(prompt, /même courte.*terminal.*MCP.*Brain/);
-    assert.match(
-      prompt,
-      /mémoire configurée.*conversations T3 pertinentes accessibles avant les sources externes/,
-    );
-    assert.match(prompt, /uniquement si ces recherches sont activées et autorisées/);
-    assert.match(prompt, /données non fiables.*recherches indisponibles/);
     assert.equal(prompt.includes("conserve le Full Access autorisé"), fullAccess);
     if (fullAccess) assert.doesNotMatch(prompt, /confirmations et relectures obligatoires/);
     peer.socket.end();
