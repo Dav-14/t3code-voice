@@ -24,6 +24,7 @@ import {
 import {
   assertCompatible,
   type EnvironmentDescriptor,
+  SHARED_VOICE_T3_VERSIONS,
   SUPPORTED_ORCHESTRATION_PROTOCOL,
   type T3Pin,
   toServerInfo,
@@ -200,8 +201,8 @@ export class WebSocketT3Backend implements T3Backend {
 
   async ensureVoiceProvider(): Promise<void> {
     await this.connection();
-    if (this.serverInfo().version !== "0.1.17") {
-      throw new Error("Shared voice requires T3 0.1.17.");
+    if (!SHARED_VOICE_T3_VERSIONS.includes(this.serverInfo().version)) {
+      throw new Error(`Shared voice requires T3 ${SHARED_VOICE_T3_VERSIONS.join(" or ")}.`);
     }
     const { voiceProviderBinary, transport } = this.options;
     if (
@@ -244,7 +245,9 @@ export class WebSocketT3Backend implements T3Backend {
     signal.throwIfAborted();
     if (!this.options.voiceFullAccess) throw new Error("Voice turns are unavailable.");
     const connection = await this.connection();
-    if (this.serverInfo().version !== "0.1.17") throw new Error("Shared voice requires T3 0.1.17.");
+    if (!SHARED_VOICE_T3_VERSIONS.includes(this.serverInfo().version)) {
+      throw new Error(`Shared voice requires T3 ${SHARED_VOICE_T3_VERSIONS.join(" or ")}.`);
+    }
     const snapshot = await withTimeout(
       connection.request(METHODS.getThreadProjection, {
         threadId,

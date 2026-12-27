@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { DEFAULT_T3_PIN } from "../../src/adapters/t3-websocket/compatibility.ts";
+import {
+  DEFAULT_T3_PIN,
+  SHARED_VOICE_T3_VERSIONS,
+} from "../../src/adapters/t3-websocket/compatibility.ts";
 import { WebSocketT3Connector } from "../../src/adapters/t3-websocket/connector.ts";
 import { exchangeVoiceProviderCredential } from "../../src/adapters/t3-websocket/http.ts";
 import {
@@ -40,8 +43,8 @@ test("only provider setup needs providers:manage, subsequent calls use the ordin
       await server.createPairingLink(),
     );
     const ordinary = await connect(pairing.token);
-    if (ordinary.serverInfo().version !== "0.1.17")
-      return t.skip("shared voice requires T3 0.1.17");
+    if (!SHARED_VOICE_T3_VERSIONS.includes(ordinary.serverInfo().version))
+      return t.skip("shared voice requires a supported shared voice T3 version");
     const projectId = (await ordinary.listProjects())[0]?.id;
     assert.ok(projectId);
     await assert.rejects(ordinary.ensureVoiceProvider(), /providers:manage/);
