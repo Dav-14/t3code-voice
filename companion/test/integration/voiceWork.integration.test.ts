@@ -5,7 +5,10 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { DEFAULT_T3_PIN } from "../../src/adapters/t3-websocket/compatibility.ts";
+import {
+  DEFAULT_T3_PIN,
+  SHARED_VOICE_T3_VERSIONS,
+} from "../../src/adapters/t3-websocket/compatibility.ts";
 import { WebSocketT3Connector } from "../../src/adapters/t3-websocket/connector.ts";
 import {
   exchangeVoiceProviderCredential,
@@ -99,7 +102,8 @@ test("only a real T3 run can launch, continue and delegate from the shared provi
     voiceFullAccess: true,
   });
   t.after(() => backend.close());
-  if (backend.serverInfo().version !== "0.1.17") return t.skip("requires T3 0.1.17");
+  if (!SHARED_VOICE_T3_VERSIONS.includes(backend.serverInfo().version))
+    return t.skip("requires a supported shared voice T3 version");
   const peer = await T3TestServer.start(binary as string);
   t.after(() => peer.stop());
   const [projectId, peerProjectId] = await Promise.all([install(server), install(peer)]);

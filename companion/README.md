@@ -540,7 +540,7 @@ An invalid policy prevents startup. Keep the map out of public configuration.
 
 #### Shared socket
 
-On T3 Code 0.1.17, set both `T3VOICE_SOCKET_DIR` and
+On T3 Code 0.1.17 or 0.1.18, set both `T3VOICE_SOCKET_DIR` and
 `T3VOICE_SOCKET_PROJECT` in sidecar mode. Mount the private socket
 directory only in Voice and T3. Register exactly one T3 project matching
 the absolute project root. Install the provider wrapper at
@@ -683,7 +683,7 @@ reads `/.well-known/t3/environment` and refuses to run unless:
 
 - the orchestration protocol is 2;
 - the server version is one it was tested with (`DEFAULT_T3_PIN` in
-  `src/adapters/t3-websocket/compatibility.ts`, currently `0.1.0`, `0.1.1`, `0.1.9`, and `0.1.17`);
+  `src/adapters/t3-websocket/compatibility.ts`, currently `0.1.0`, `0.1.1`, `0.1.9`, `0.1.17`, and `0.1.18`);
 - the capabilities it requires are advertised (none yet: add a flag to the pin when a
   feature starts to depend on it).
 

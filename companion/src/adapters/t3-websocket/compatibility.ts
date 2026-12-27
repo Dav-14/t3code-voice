@@ -6,6 +6,7 @@
 import { type ServerInfo, T3IncompatibleError } from "../../ports/t3Backend.ts";
 
 export const SUPPORTED_ORCHESTRATION_PROTOCOL = 2;
+export const SHARED_VOICE_T3_VERSIONS = ["0.1.17", "0.1.18"];
 
 export interface T3Pin {
   /** T3 server versions the adapter was tested against (see test/integration). */
@@ -16,7 +17,7 @@ export interface T3Pin {
 
 export const DEFAULT_T3_PIN: T3Pin = {
   // Add a version only after `T3_VERSION=<version> npm run test:integration` passes.
-  serverVersions: ["0.1.0", "0.1.1", "0.1.9", "0.1.17"],
+  serverVersions: ["0.1.0", "0.1.1", "0.1.9", ...SHARED_VOICE_T3_VERSIONS],
   // No feature used so far is gated by a capability flag. Add a flag here as soon as one is.
   requiredCapabilities: [],
 };
