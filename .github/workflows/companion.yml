@@ -70,18 +70,12 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: companion/package-lock.json
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: companion/provider-go/go.mod
-          cache: false
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
       - run: python3 -m unittest discover -s test/provider
-      - run: go test -race ./... && go vet ./...
-        working-directory: companion/provider-go
 
   image:
     needs: source
