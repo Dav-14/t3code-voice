@@ -9,3 +9,5 @@
 !image/codex/
 !image/codex/package.json
 !image/codex/package-lock.json
+!provider/
+!provider/codex

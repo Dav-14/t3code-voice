@@ -75,6 +75,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: python3 -m unittest discover -s test/provider
 
   image:
     needs: source
@@ -105,7 +106,9 @@ jobs:
             command -v flock
             node -e "require(\"node:tls\").createSecureContext({ca: require(\"node:fs\").readFileSync(process.env.SSL_CERT_FILE)})"
             codex --version
+            test -x /runtime/voice-provider/codex
           '
+          test "$(docker run --rm --network none --read-only --entrypoint sha256sum voice:tested /runtime/voice-provider/codex | cut -d' ' -f1)" = "$(sha256sum companion/provider/codex | cut -d' ' -f1)"
       - if: needs.source.outputs.version != ''
         run: docker save voice:tested -o server.tar
       - if: needs.source.outputs.version != ''
