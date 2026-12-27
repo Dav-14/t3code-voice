@@ -325,9 +325,9 @@ class VoiceProviderTest(unittest.TestCase):
         self.assertFalse(self.bridge.calls)
 
 
-@patch.dict(provider.os.environ, {"T3VOICE_SOCKET_FULL_ACCESS": "true"})
 class VoiceTurnTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(provider.os.environ, {"T3VOICE_SOCKET_FULL_ACCESS": "true"}))
         self.pipe = io.BytesIO()
         self.bridge = provider.Bridge(Mock(stdin=self.pipe))
         with patch.object(provider.socket, "socket"):
