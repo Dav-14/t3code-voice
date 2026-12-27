@@ -18,7 +18,6 @@ COPY --from=tools /runtime/codex /runtime/codex
 COPY --from=tools /runtime/ca.pem /runtime/ca.pem
 COPY --from=build /runtime/companion/dist ./dist
 COPY --from=build /runtime/companion/node_modules ./node_modules
-COPY --chmod=0555 provider/codex /runtime/voice-provider/codex
 COPY package.json ./
 ENV PATH="/runtime/codex/node_modules/.bin:${PATH}" SSL_CERT_FILE=/runtime/ca.pem
 USER 1000:1000

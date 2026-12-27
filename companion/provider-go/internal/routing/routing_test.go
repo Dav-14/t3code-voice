@@ -439,3 +439,221 @@ func TestHandoffWithoutRoutingAuthorizationNeverDispatches(t *testing.T) {
 		t.Fatal("unapproved handoff dispatched")
 	}
 }
+
+func TestDuplicateHandoffCannotAuthorizeOrRepeatNewInput(t *testing.T) {
+	r := &recorder{}
+	v := New(project, nonce, r.hooks())
+	v.Live = true
+	v.Boundary("turn/started", Message{"id": "native"})
+	handoff(v, "alpha", "review API")
+	original := Message{"turnId": "native", "callId": "first", "arguments": Message{}}
+	if !v.Request(original) {
+		t.Fatal("first handoff not authorized")
+	}
+	handoff(v, "beta", "review logs")
+	handoff(v, "beta", "duplicate text must not replace the first")
+	if v.Request(original) {
+		t.Fatal("previous tool call authorized the new handoff")
+	}
+	if !v.Request(Message{"turnId": "native", "callId": "second", "arguments": Message{}}) {
+		t.Fatal("new tool call rejected")
+	}
+	v.Boundary("turn/completed", Message{"id": "native", "status": "completed"})
+	m := markerMessage()
+	if v.Consume([]string{"", nonce, marker}, m) != Accept {
+		t.Fatal("confirmed batch rejected")
+	}
+	work := object(object(m["params"])["input"].([]any)[0])["text"].(string)
+	lines := strings.Split(work, "\n")
+	var batch []string
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &batch); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(batch, []string{"review API", "review logs"}) {
+		t.Fatalf("unexpected batch %#v", batch)
+	}
+}
+
+func TestHangupRejectsDeferredLaunchAndInterruptsOnlyCurrentRoute(t *testing.T) {
+	r := &recorder{}
+	v := New(project, nonce, r.hooks())
+	v.Live = true
+	routeOne(t, v)
+	v.Boundary("turn/started", Message{"id": "second"})
+	handoff(v, "two", "correction")
+	if !v.Request(Message{"turnId": "second", "callId": "call2", "arguments": Message{}}) {
+		t.Fatal("second routing request rejected")
+	}
+	held := markerMessage()
+	if v.Consume([]string{"", nonce, marker}, held) != Defer {
+		t.Fatal("launch not deferred")
+	}
+	v.Revoke()
+	v.Revoke()
+	v.Boundary("turn/completed", Message{"id": "second", "status": "completed"})
+	if len(r.rejected) != 1 || r.rejected[0]["id"] != 24 || len(r.forwarded) != 0 {
+		t.Fatalf("deferred message mishandled: %#v", r)
+	}
+	if len(r.requests) != 1 || r.requests[0]["method"] != "turn/interrupt" || object(r.requests[0]["params"])["turnId"] != "second" {
+		t.Fatalf("wrong interrupt: %#v", r.requests)
+	}
+	if v.Consume([]string{"", nonce, marker}, held) != Reject || v.Request(Message{"turnId": "second", "callId": "call3", "arguments": Message{}}) {
+		t.Fatal("late work admitted")
+	}
+}
+
+func TestWakeDuringRoutingPreservesUserRequestAndSkipsReplay(t *testing.T) {
+	r := &recorder{}
+	v := New(project, nonce, r.hooks())
+	v.Live = true
+	v.Boundary("turn/started", Message{"id": "native"})
+	handoff(v, "one", "user request")
+	if !v.Request(Message{"turnId": "native", "callId": "call", "arguments": Message{}}) {
+		t.Fatal("tool rejected")
+	}
+	p := turnParams()
+	p["turnTrigger"] = "automation"
+	p["input"] = []any{Message{"type": "text", "text": "delegated result"}}
+	wake := Message{"id": 27, "params": p}
+	if v.Automation(wake) != Defer {
+		t.Fatal("wake did not wait for route")
+	}
+	v.Boundary("turn/completed", Message{"id": "native", "status": "completed"})
+	if len(r.forwarded) != 1 || !r.timerCancelled || len(r.sent) != 0 {
+		t.Fatalf("wake not forwarded first: %#v", r)
+	}
+	if v.Automation(r.forwarded[0]) != Accept {
+		t.Fatal("forwarded wake rejected")
+	}
+	v.Boundary("turn/started", Message{"id": "wake"})
+	v.Acknowledge(Message{"id": "wake"})
+	v.Boundary("turn/completed", Message{"id": "wake", "status": "completed"})
+	if len(r.sent) != 1 || r.sent[0]["type"] != "requestTurn" {
+		t.Fatalf("request not dispatched after wake: %#v", r.sent)
+	}
+	m := markerMessage()
+	if v.Consume([]string{"", nonce, marker}, m) != Accept {
+		t.Fatal("user marker rejected")
+	}
+	work := object(object(m["params"])["input"].([]any)[0])["text"].(string)
+	if !strings.Contains(work, "user request") || strings.Contains(work, "delegated result") {
+		t.Fatalf("wrong request content %q", work)
+	}
+}
+
+func TestResultWakeDoesNotConsumePendingMarker(t *testing.T) {
+	r := &recorder{}
+	v := New(project, nonce, r.hooks())
+	v.Live = true
+	routeOne(t, v)
+	p := turnParams()
+	p["turnTrigger"] = "automation"
+	if v.Automation(Message{"params": p}) != Accept {
+		t.Fatal("result wake rejected")
+	}
+	v.Boundary("turn/started", Message{"id": "wake"})
+	v.Acknowledge(Message{"id": "wake"})
+	v.Boundary("turn/completed", Message{"id": "wake", "status": "completed"})
+	if v.Pending != marker || len(r.sent) != 1 {
+		t.Fatalf("pending marker consumed: %#v", r.sent)
+	}
+	if v.Consume([]string{"", nonce, marker}, markerMessage()) != Accept {
+		t.Fatal("pending user marker no longer valid")
+	}
+}
+
+func TestActiveWorkSteerIsNotRequeuedOrReplayed(t *testing.T) {
+	r := &recorder{}
+	v := New(project, nonce, r.hooks())
+	v.Live = true
+	routeOne(t, v)
+	if v.Consume([]string{"", nonce, marker}, markerMessage()) != Accept {
+		t.Fatal("work launch rejected")
+	}
+	v.Boundary("turn/started", Message{"id": "work"})
+	v.Acknowledge(Message{"id": "work"})
+	handoff(v, "two", "already admitted")
+	if v.Request(Message{"turnId": "work", "callId": "tool", "arguments": Message{}}) {
+		t.Fatal("active work steer routed again")
+	}
+	v.Boundary("turn/completed", Message{"id": "work", "status": "completed"})
+	v.Boundary("turn/started", Message{"id": "next"})
+	handoff(v, "two", "replay")
+	if v.Request(Message{"turnId": "next", "callId": "other", "arguments": Message{}}) {
+		t.Fatal("handoff replay authorized")
+	}
+	if len(r.sent) != 3 {
+		t.Fatalf("unexpected extra work dispatch %#v", r.sent)
+	}
+}
+
+func TestHandoffLengthAndIDBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name, id, text string
+		accepted       bool
+		stopped        int
+	}{
+		{"exact limit", strings.Repeat("a", 256), strings.Repeat("é", MaxHandoffChars), true, 0},
+		{"id too long", strings.Repeat("b", 257), "safe", false, 1},
+		{"text too long", "three", strings.Repeat("é", MaxHandoffChars+1), false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &recorder{}
+			v := New(project, nonce, r.hooks())
+			v.Live = true
+			v.Boundary("turn/started", Message{"id": "native"})
+			handoff(v, tc.id, tc.text)
+			got := v.Request(Message{"turnId": "native", "callId": "call", "arguments": Message{}})
+			if got != tc.accepted || r.stopped != tc.stopped {
+				t.Fatalf("accepted=%v stopped=%d", got, r.stopped)
+			}
+		})
+	}
+}
+
+func TestAlreadySeenHandoffCannotClaimPureWakeAfterHangup(t *testing.T) {
+	r := &recorder{}
+	v := New(project, nonce, r.hooks())
+	v.Live = true
+	routeOne(t, v)
+	p := turnParams()
+	p["turnTrigger"] = "automation"
+	if v.Automation(Message{"params": p}) != Accept {
+		t.Fatal("result wake rejected")
+	}
+	v.Boundary("turn/started", Message{"id": "wake"})
+	v.Acknowledge(Message{"id": "wake"})
+	v.Revoke()
+	handoff(v, "one", "replay of prior handoff")
+	if len(r.requests) != 0 {
+		t.Fatalf("replay interrupted a pure wake %#v", r.requests)
+	}
+}
+
+func TestSteerDuringWakeInvalidatesPendingBatch(t *testing.T) {
+	r := &recorder{}
+	v := New(project, nonce, r.hooks())
+	v.Live = true
+	routeOne(t, v)
+	p := turnParams()
+	p["turnTrigger"] = "automation"
+	if v.Automation(Message{"params": p}) != Accept {
+		t.Fatal("result wake rejected")
+	}
+	v.Boundary("turn/started", Message{"id": "wake"})
+	v.Acknowledge(Message{"id": "wake"})
+	handoff(v, "two", "correction")
+	if v.Pending != "" || len(v.Handoffs) != 0 || len(r.sent) != 2 || r.sent[1]["type"] != "turnEnded" {
+		t.Fatalf("superseded pending batch survived: %#v", r.sent)
+	}
+	if len(r.requests) != 1 || r.requests[0]["method"] != "thread/realtime/appendSpeech" {
+		t.Fatalf("missing cancellation notification: %#v", r.requests)
+	}
+	if v.Consume([]string{"", nonce, marker}, markerMessage()) != Reject {
+		t.Fatal("stale marker accepted")
+	}
+	v.Revoke()
+	if len(r.requests) != 2 || r.requests[1]["method"] != "turn/interrupt" || object(r.requests[1]["params"])["turnId"] != "wake" {
+		t.Fatalf("steered wake not interrupted: %#v", r.requests)
+	}
+}

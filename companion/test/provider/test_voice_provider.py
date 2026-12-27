@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-SOURCE = Path(__file__).resolve().parents[2] / "provider/codex"
+SOURCE = Path(__file__).resolve().parent / "reference/codex.py"
 loader = SourceFileLoader("voice_provider", str(SOURCE))
 provider = module_from_spec(spec_from_loader(loader.name, loader))
 loader.exec_module(provider)

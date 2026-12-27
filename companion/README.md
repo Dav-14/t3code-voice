@@ -821,5 +821,4 @@ Build locally from the repository root with `docker build -t voice:local compani
 Run `docker run --rm --network none voice:local help` to check the CLI.
 The default command is `serve`. The image runs as UID 1000 and contains
 the compiled server, pinned Codex CLI, and CA bundle. Supply configuration
-and pairing state at runtime. The image includes the shared socket provider at
-`/runtime/voice-provider/codex`; install the matching provider in T3 Code.
+and pairing state at runtime. The shared socket provider runs in T3 Code.
