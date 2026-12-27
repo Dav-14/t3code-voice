@@ -4,9 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -521,5 +524,227 @@ func TestWakeDuringRoutingKeepsPendingRequestAndItsOwnInput(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("pending work not dispatched")
+	}
+}
+
+func TestDeniedHeldMarkerIsRejectedAndNeverReplayed(t *testing.T) {
+	b, c, in, out := synthetic(t)
+	c.started = true
+	c.turnsEnabled = true
+	c.turns.Live = true
+	event := func(method string, p msg) { p["threadId"] = "id"; b.fromCodex(msg{"method": method, "params": p}) }
+	handoff := func(id string) {
+		event("thread/realtime/itemAdded", msg{"item": msg{"type": "handoff_request", "handoff_id": id, "item_id": id, "input_transcript": "synthetic private request"}})
+	}
+	tool := func(turn, id string) {
+		b.fromCodex(msg{"id": id, "method": "item/tool/call", "params": msg{"threadId": "id", "turnId": turn, "tool": routing.Route, "arguments": msg{}, "callId": id}})
+	}
+	event("turn/started", msg{"turn": msg{"id": "first"}})
+	handoff("one")
+	tool("first", "tool-one")
+	event("turn/completed", msg{"turn": msg{"id": "first", "status": "completed"}})
+	pending := str((<-c.out)["id"])
+	event("turn/started", msg{"turn": msg{"id": "second"}})
+	handoff("two")
+	tool("second", "tool-two")
+	p := initialParams("id", "T3VOICE-WORK:"+testNonce+":"+pending)
+	p["turnTrigger"] = "user"
+	held := msg{"id": json.Number("24"), "method": "turn/start", "params": p}
+	if b.fromT3(held) != routing.Defer {
+		t.Fatal("marker not held")
+	}
+	before := in.Len()
+	if !c.accept(msg{"type": "turnDenied", "id": pending}) {
+		t.Fatal("denial not accepted")
+	}
+	event("turn/completed", msg{"turn": msg{"id": "second", "status": "completed"}})
+	if b.fromT3(held) != routing.Reject {
+		t.Fatal("timed-out marker replayed")
+	}
+	var rejection msg
+	if json.Unmarshal(out.Bytes(), &rejection) != nil || rejection["error"] == nil {
+		t.Fatalf("held request not rejected: %s", out.Bytes())
+	}
+	if c.stopping || !c.turns.Live || len(c.out) != 0 {
+		t.Fatal("denial stopped call or dispatched work")
+	}
+	for _, line := range bytes.Split(bytes.TrimSpace(in.Bytes()[before:]), []byte("\n")) {
+		var req msg
+		if json.Unmarshal(line, &req) == nil && req["method"] == "turn/start" {
+			t.Fatal("work forwarded after denial")
+		}
+	}
+}
+
+func TestActiveWorkSteerIsNotDispatchedOrReused(t *testing.T) {
+	b, c, in, _ := synthetic(t)
+	c.started = true
+	c.turnsEnabled = true
+	c.turns.Live = true
+	event := func(method string, p msg) bool {
+		p["threadId"] = "id"
+		return b.fromCodex(msg{"method": method, "params": p})
+	}
+	handoff := func(id, text string) {
+		event("thread/realtime/itemAdded", msg{"item": msg{"type": "handoff_request", "handoff_id": id, "item_id": id, "input_transcript": text}})
+	}
+	tool := func(turn, id string) {
+		b.fromCodex(msg{"id": id, "method": "item/tool/call", "params": msg{"threadId": "id", "turnId": turn, "tool": routing.Route, "arguments": msg{}, "callId": id}})
+	}
+	event("turn/started", msg{"turn": msg{"id": "native"}})
+	handoff("one", "first")
+	tool("native", "tool-one")
+	event("turn/completed", msg{"turn": msg{"id": "native", "status": "completed"}})
+	pending := str((<-c.out)["id"])
+	p := initialParams("id", "T3VOICE-WORK:"+testNonce+":"+pending)
+	p["turnTrigger"] = "user"
+	if b.fromT3(msg{"id": json.Number("24"), "method": "turn/start", "params": p}) != routing.Accept {
+		t.Fatal("work not accepted")
+	}
+	b.fromCodex(msg{"id": json.Number("24"), "result": msg{"turn": msg{"id": "work"}}})
+	event("turn/started", msg{"turn": msg{"id": "work"}})
+	handoff("two", "already admitted")
+	before := in.Len()
+	tool("work", "tool-two")
+	var reply msg
+	if json.Unmarshal(bytes.TrimSpace(in.Bytes()[before:]), &reply) != nil || obj(reply["result"])["success"] != false {
+		t.Fatal("active steer requested duplicate routing")
+	}
+	event("turn/completed", msg{"turn": msg{"id": "work", "status": "completed"}})
+	if m := <-c.out; m["type"] != "turnStarted" {
+		t.Fatal(m)
+	}
+	if m := <-c.out; m["type"] != "turnEnded" {
+		t.Fatal(m)
+	}
+	if len(c.out) != 0 {
+		t.Fatal("steer dispatched again")
+	}
+	event("turn/started", msg{"turn": msg{"id": "next"}})
+	handoff("two", "already admitted")
+	before = in.Len()
+	tool("next", "tool-three")
+	if json.Unmarshal(bytes.TrimSpace(in.Bytes()[before:]), &reply) != nil || obj(reply["result"])["success"] != false {
+		t.Fatal("previous steer replayed")
+	}
+}
+
+func TestResultWakeDoesNotConsumePendingVoiceMarker(t *testing.T) {
+	b, c, _, _ := synthetic(t)
+	c.started = true
+	c.turnsEnabled = true
+	c.turns.Live = true
+	event := func(method string, p msg) bool {
+		p["threadId"] = "id"
+		return b.fromCodex(msg{"method": method, "params": p})
+	}
+	event("turn/started", msg{"turn": msg{"id": "native"}})
+	event("thread/realtime/itemAdded", msg{"item": msg{"type": "handoff_request", "handoff_id": "one", "item_id": "one", "input_transcript": "current task"}})
+	b.fromCodex(msg{"id": "tool", "method": "item/tool/call", "params": msg{"threadId": "id", "turnId": "native", "tool": routing.Route, "arguments": msg{}, "callId": "tool"}})
+	event("turn/completed", msg{"turn": msg{"id": "native", "status": "completed"}})
+	pending := str((<-c.out)["id"])
+	work := initialParams("id", "T3VOICE-WORK:"+testNonce+":"+pending)
+	work["turnTrigger"] = "user"
+	marker := msg{"id": json.Number("24"), "method": "turn/start", "params": work}
+	wakeP := initialParams("id", "delegated result")
+	wakeP["turnTrigger"] = "automation"
+	wake := msg{"id": json.Number("27"), "method": "turn/start", "params": wakeP}
+	if b.fromT3(wake) != passthrough {
+		t.Fatal("wake did not pass through")
+	}
+	b.fromCodex(msg{"id": json.Number("27"), "result": msg{"turn": msg{"id": "wake"}}})
+	if !event("turn/started", msg{"turn": msg{"id": "wake"}}) || !event("turn/completed", msg{"turn": msg{"id": "wake", "status": "completed"}}) {
+		t.Fatal("wake lifecycle hidden")
+	}
+	if len(c.out) != 0 {
+		t.Fatal("wake emitted voice work")
+	}
+	if b.fromT3(marker) != routing.Accept {
+		t.Fatal("wake consumed pending marker")
+	}
+	text := str(obj(work["input"].([]any)[0])["text"])
+	if !strings.Contains(text, "current task") || strings.Contains(text, "delegated result") {
+		t.Fatal("wake input contaminated voice work")
+	}
+}
+
+func TestInvalidCodexStreamHelper(t *testing.T) {
+	if os.Getenv("VOICE_INVALID_STREAM_HELPER") == "1" {
+		_, _ = os.Stdout.Write([]byte("not-json\n"))
+		os.Exit(0)
+	}
+}
+func TestMalformedCodexRPCFailsClosedWithoutForwarding(t *testing.T) {
+	t.Setenv("VOICE_INVALID_STREAM_HELPER", "1")
+	input, writer := io.Pipe()
+	defer writer.Close()
+	var output bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		done <- run(os.Args[0], []string{"-test.run=^TestInvalidCodexStreamHelper$"}, input, &output, nil)
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("invalid child RPC treated as successful")
+		}
+		if output.Len() != 0 {
+			t.Fatalf("invalid child RPC forwarded %q", output.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("invalid child RPC did not terminate bridge")
+	}
+}
+
+type failOutput struct{ err error }
+
+func (w failOutput) Write([]byte) (int, error) { return 0, w.err }
+func TestClientOutputFailureStopsTheChild(t *testing.T) {
+	t.Setenv("VOICE_BRIDGE_HELPER", "1")
+	input, writer := io.Pipe()
+	defer writer.Close()
+	sentinel := errors.New("synthetic write failure")
+	done := make(chan error, 1)
+	go func() {
+		done <- run(os.Args[0], []string{"-test.run=^TestHelperProcess$"}, input, failOutput{sentinel}, nil)
+	}()
+	if _, err := io.WriteString(writer, "{\"id\":1,\"method\":\"other\"}\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, sentinel) {
+			t.Fatalf("write failure hidden: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("child not stopped on output failure")
+	}
+}
+
+func TestDuplicateHandoffAtLimitDoesNotConsumeAnotherSlot(t *testing.T) {
+	b, c, in, _ := synthetic(t)
+	c.started = true
+	c.turnsEnabled = true
+	c.turns.Live = true
+	handoff := func(id string) {
+		b.fromCodex(msg{"method": "thread/realtime/itemAdded", "params": msg{"threadId": "id", "item": msg{"type": "handoff_request", "handoff_id": id, "item_id": id, "input_transcript": "synthetic"}}})
+	}
+	for i := 0; i < 256; i++ {
+		handoff(strconv.Itoa(i))
+	}
+	if c.stopping {
+		t.Fatal("call stopped before limit")
+	}
+	before := in.Len()
+	handoff("255")
+	if c.stopping || in.Len() != before {
+		t.Fatal("duplicate handoff consumed another slot")
+	}
+	handoff("256")
+	if !c.stopping || c.turns.Live {
+		t.Fatal("distinct handoff after limit did not stop call")
+	}
+	if c.deadline != nil {
+		c.deadline.Stop()
 	}
 }

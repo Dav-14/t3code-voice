@@ -657,3 +657,92 @@ func TestSteerDuringWakeInvalidatesPendingBatch(t *testing.T) {
 		t.Fatalf("steered wake not interrupted: %#v", r.requests)
 	}
 }
+
+func TestDuplicateAtHandoffLimitDoesNotConsumeQuotaOrRepeatWarnings(t *testing.T) {
+	r := &recorder{}
+	v := New(project, nonce, r.hooks())
+	v.Live = true
+	for i := 0; i < MaxHandoffs; i++ {
+		before := len(r.requests)
+		handoff(v, fmt.Sprintf("handoff-%d", i), "request")
+		remaining := MaxHandoffs - i - 1
+		if text, ok := warnings[remaining]; ok {
+			if len(r.requests) != before+1 || r.requests[before]["method"] != "thread/realtime/appendSpeech" || object(r.requests[before]["params"])["text"] != text {
+				t.Fatalf("warning for remaining %d: %#v", remaining, r.requests)
+			}
+		} else if len(r.requests) != before {
+			t.Fatalf("unexpected warning for remaining %d", remaining)
+		}
+	}
+	beforeWarnings, beforeHandoffs := len(r.requests), len(v.Handoffs)
+	for _, id := range []string{"handoff-255", "handoff-0", "handoff-255"} {
+		handoff(v, id, "duplicate must be ignored")
+	}
+	if r.stopped != 0 || len(r.requests) != beforeWarnings || len(v.Handoffs) != beforeHandoffs {
+		t.Fatalf("duplicate consumed limit or repeated warning: %#v", r)
+	}
+	handoff(v, "handoff-256", "new distinct request")
+	if r.stopped != 1 || len(r.requests) != beforeWarnings || len(v.Handoffs) != beforeHandoffs {
+		t.Fatalf("257th distinct handoff was not stopped: %#v", r)
+	}
+}
+
+func TestDeniedHeldMarkerIsDiscardedBeforeSecondRouteFinishes(t *testing.T) {
+	r := &recorder{}
+	v := New(project, nonce, r.hooks())
+	v.Live = true
+	routeOne(t, v)
+	v.Boundary("turn/started", Message{"id": "second"})
+	handoff(v, "two", "correction")
+	if !v.Request(Message{"turnId": "second", "callId": "second-call", "arguments": Message{}}) {
+		t.Fatal("second routing request rejected")
+	}
+	held := markerMessage()
+	match := []string{"", nonce, marker}
+	if v.Consume(match, held) != Defer {
+		t.Fatal("marker not held")
+	}
+	// The bridge clears Pending before Discard when the companion denies/times out a turn.
+	v.Pending = ""
+	v.Discard()
+	if len(r.rejected) != 1 || r.rejected[0]["id"] != 24 {
+		t.Fatalf("held RPC not rejected: %#v", r.rejected)
+	}
+	v.Boundary("turn/completed", Message{"id": "second", "status": "completed"})
+	if len(r.forwarded) != 0 || v.Consume(match, held) != Reject || !v.Live {
+		t.Fatalf("expired work survived: %#v", r)
+	}
+}
+
+func TestPendingMarkerAfterWakeWaitsForNextNativeTurn(t *testing.T) {
+	r := &recorder{}
+	v := New(project, nonce, r.hooks())
+	v.Live = true
+	routeOne(t, v)
+	p := turnParams()
+	p["turnTrigger"] = "automation"
+	if v.Automation(Message{"params": p}) != Accept {
+		t.Fatal("wake rejected")
+	}
+	v.Boundary("turn/started", Message{"id": "wake"})
+	v.Acknowledge(Message{"id": "wake"})
+	v.Boundary("turn/completed", Message{"id": "wake", "status": "completed"})
+	v.Boundary("turn/started", Message{"id": "second"})
+	handoff(v, "two", "followup")
+	if !v.Request(Message{"turnId": "second", "callId": "call2", "arguments": Message{}}) {
+		t.Fatal("followup route rejected")
+	}
+	held := markerMessage()
+	match := []string{"", nonce, marker}
+	if v.Consume(match, held) != Defer {
+		t.Fatal("pending marker crossed native turn")
+	}
+	v.Boundary("turn/completed", Message{"id": "second", "status": "completed"})
+	if len(r.forwarded) != 1 || v.Consume(match, r.forwarded[0]) != Accept {
+		t.Fatal("pending marker did not resume once")
+	}
+	work := object(object(held["params"])["input"].([]any)[0])["text"].(string)
+	if !strings.Contains(work, `["ask one", "followup"]`) {
+		t.Fatalf("unexpected merged work: %s", work)
+	}
+}
