@@ -821,4 +821,6 @@ Build locally from the repository root with `docker build -t voice:local compani
 Run `docker run --rm --network none voice:local help` to check the CLI.
 The default command is `serve`. The image runs as UID 1000 and contains
 the compiled server, pinned Codex CLI, and CA bundle. Supply configuration
-and pairing state at runtime. The shared socket provider stays in T3 Code.
+and pairing state at runtime. The shared socket provider is maintained in
+`companion/provider/codex` and runs in T3 Code. It requires Python 3.11 or later
+and `/bin/codex`; install it at `/opt/t3-voice/codex` in the T3 image.
