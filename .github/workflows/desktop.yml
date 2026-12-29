@@ -63,7 +63,7 @@ jobs:
 
   build:
     name: macOS builds
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -78,6 +78,11 @@ jobs:
         run: |
           for arch in arm64 x64; do
             T3_VOICE_BUILD_ARCH="$arch" npm run build
+            binary_arch="$arch"
+            if [ "$arch" = x64 ]; then
+              binary_arch=x86_64
+            fi
+            lipo -verify_arch "$binary_arch" "out/T3 Voice-darwin-$arch/T3 Voice.app/Contents/MacOS/T3 Voice"
             tar -czf "$RUNNER_TEMP/t3-voice-darwin-$arch.tar.gz" -C out "T3 Voice-darwin-$arch"
           done
       - uses: actions/upload-artifact@v4
