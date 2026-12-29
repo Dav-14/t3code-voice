@@ -50,3 +50,5 @@ npm run build
 To validate a package, launch it on the target OS and pair against a separate test companion. Check that the OS requests microphone permission, both directions of audio work, mute sends silence, and ending a call, locking the screen or quitting stops capture. Toggle the mini-companion both ways during a muted and an unmuted call and check the window’s opacity, bounds and audio. Confirm voice previews play without asking for microphone access, then check settings and transcript history on the test companion. Restart and confirm the pairing survives, then revoke the test device and confirm the desktop reports the refusal.
 
 The desktop shell uses [Electron's security model](https://www.electronjs.org/docs/latest/tutorial/security) and [OS-backed encryption](https://www.electronjs.org/docs/latest/api/safe-storage). QR decoding stays local, and the renderer receives audio negotiation data through a restricted IPC API.
+
+Desktop CI runs the tests and packages both Windows targets in one Linux job. A macOS job packages both Mac targets.
