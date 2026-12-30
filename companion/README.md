@@ -578,6 +578,11 @@ T3 enforces model availability, permissions and linked environment
 limits. Hangup disarms pending requests and targets only the call's own
 work turn for interruption. Already launched chats remain in T3.
 
+Export `T3VOICE_SOCKET_INSTRUCTIONS` in the companion environment to add
+server-wide instructions to the shared-socket voice prompt. Restart the
+companion to load changes. An unset or blank value adds no instructions.
+This setting leaves tool permissions and approval checks in T3.
+
 Voice assumes an audio-only conversation and summarizes visual results.
 The shared thread coordinates independent jobs in parallel through T3's
 asynchronous delegation. Requests received during launch can be grouped

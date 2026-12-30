@@ -15,6 +15,7 @@ import { type Binding, validCodexId, voiceLease } from "./voiceContinuity.ts";
 
 interface Options {
   continuityDirectory?: string;
+  serverInstructions?: string;
   fullAccess: boolean;
   directory: string;
   launch: (
@@ -36,7 +37,7 @@ const OPEN_MS = 55_000;
 const STOP_MS = 10_000;
 const MAX_RECORD = 128 * 1024;
 
-function prompt(instructions: string, fullAccess: boolean) {
+function prompt(instructions: string, fullAccess: boolean, serverInstructions?: string) {
   // Keep the user's voice style. The standalone engine's catalogue and tool policy do not apply.
   const lines = instructions.split("\n");
   const index = lines.findIndex(
@@ -48,6 +49,7 @@ function prompt(instructions: string, fullAccess: boolean) {
     "Transmets chaque nouvelle demande explicite sans attendre la fin des travaux précédents. Pour des tâches indépendantes, demande à Codex de les lancer en parallèle en arrière-plan. Distingue une correction d’une nouvelle tâche. Reste disponible et annonce chaque résultat avec le nom de la tâche.",
     "Pour une recherche approfondie, une tâche longue ou une action sur un chat T3, transmets la demande à Codex. Précise le projet, le modèle et l’environnement demandés. Attends un résultat vérifié avant d’annoncer un succès.",
     "Pour toute action ou vérification, même courte, transmets la demande à Codex dans ce fil. Il peut utiliser les outils disponibles, notamment le terminal, les fichiers, le Web, les applications, les MCP, les compétences et le Brain. Signale tout accès manquant.",
+    ...(serverInstructions?.trim() ? [serverInstructions.trim()] : []),
     fullAccess
       ? "Exécute les demandes explicites sans confirmation vocale supplémentaire. Pour les nouveaux chats et les délégations, conserve le Full Access autorisé sauf demande contraire. Garde les permissions des chats existants."
       : "Avant toute modification, envoi ou lancement de tâche, explique précisément l’action et attends un oui explicite.",
@@ -76,7 +78,7 @@ export class SharedVoiceEngine implements VoiceEngine {
     onEvent: (event: VoiceEvent) => void,
   ): Promise<VoiceSession> {
     if (request.preview) return this.options.local.openSession(request, onEvent);
-    const { clock, directory, launch, fullAccess } = this.options;
+    const { clock, directory, launch, fullAccess, serverInstructions } = this.options;
     const startedAt = clock.now();
     let negotiatingAt = startedAt;
     const lease =
@@ -143,7 +145,7 @@ export class SharedVoiceEngine implements VoiceEngine {
           type: "start",
           sdp: request.sdpOffer,
           voice: request.codexVoice,
-          prompt: prompt(request.instructions, fullAccess),
+          prompt: prompt(request.instructions, fullAccess, serverInstructions),
           archive: request.archiveVoice === true,
           ...(fullAccess && codex && { voiceTurns: true }),
           ...(resume &&
