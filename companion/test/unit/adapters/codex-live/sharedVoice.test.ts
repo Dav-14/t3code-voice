@@ -29,6 +29,7 @@ function fixture(
   fullAccess = false,
   requestTurn: (codex: string, id: string, signal: AbortSignal) => Promise<void> = async () =>
     assert.fail("unexpected turn"),
+  serverInstructions?: string,
 ) {
   const directory = mkdtempSync(join(tmpdir(), "voice-"));
   const events: VoiceEvent[] = [];
@@ -44,6 +45,7 @@ function fixture(
   const engine = new SharedVoiceEngine({
     directory,
     fullAccess,
+    serverInstructions,
     clock,
     local,
     async launch(_input, nonce) {
@@ -90,6 +92,7 @@ for (const fullAccess of [false, true]) {
   test(`socket prompt respects full access = ${fullAccess}`, async (t) => {
     let peer!: Awaited<ReturnType<typeof connect>>;
     const started = onceSignal();
+    const instructions = "Consulte le Brain pour les décisions passées.\nCite la source.";
     const connection = fixture(
       t,
       async (path) => {
@@ -97,6 +100,8 @@ for (const fullAccess of [false, true]) {
         started.resolve();
       },
       fullAccess,
+      undefined,
+      fullAccess ? `  ${instructions}\n` : "  \n",
     );
     const opening = connection.open();
     await started.promise;
@@ -114,6 +119,11 @@ for (const fullAccess of [false, true]) {
     assert.equal(prompt.includes("attends un oui explicite"), !fullAccess);
     assert.equal(prompt.includes("sans confirmation vocale supplémentaire"), fullAccess);
     assert.match(prompt, /même courte.*terminal.*MCP.*Brain/);
+    assert.equal(
+      prompt.split("\n").includes("Consulte le Brain pour les décisions passées."),
+      fullAccess,
+    );
+    assert.equal(prompt.includes(instructions), fullAccess);
     assert.equal(prompt.includes("conserve le Full Access autorisé"), fullAccess);
     if (fullAccess) assert.doesNotMatch(prompt, /confirmations et relectures obligatoires/);
     peer.socket.end();

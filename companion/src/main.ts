@@ -99,6 +99,7 @@ process.exitCode = await runCli(process.argv.slice(2), {
           ? new SharedVoiceEngine({
               directory,
               fullAccess: socketFullAccess,
+              serverInstructions: process.env.T3VOICE_SOCKET_INSTRUCTIONS,
               local,
               clock: systemClock,
               continuityDirectory: configDir,
